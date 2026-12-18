@@ -1,0 +1,11 @@
+package-as: EnhanceChamyPack
+
+# Use CHANGELOG.md as the release notes on CurseForge and GitHub
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+# Files left out of the release zip (dotfiles like .github are skipped automatically)
+ignore:
+  - README.md
+  - CHANGELOG.md

@@ -1,0 +1,14 @@
+## Interface: 16001, 16002
+## Title: Enhance Chamy Pack
+## Notes: Enhancement Shaman HUD: NOT ATTACKING / TOO FAR warnings, swing timer, cooldowns with ready alerts, totem tracker, Maelstrom Weapon bar, Windfury proc sounds, Clearcasting alert. Type /ecp for settings.
+## Author: Chamy
+## Version: @project-version@
+## SavedVariables: EnhanceChamyPackDB
+# Replace 0 with the CurseForge Project ID (0 = build the zip but skip the CurseForge upload)
+## X-Curse-Project-ID: 0
+
+EnhanceChamyPack.lua
+TotemTracker.lua
+Maelstrom.lua
+Windfury.lua
+Options.lua

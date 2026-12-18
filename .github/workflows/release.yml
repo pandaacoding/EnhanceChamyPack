@@ -1,0 +1,26 @@
+name: Package and release
+
+# Runs when a version tag such as v1.8.0 is pushed
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # lets the packager create the GitHub Release
+
+    env:
+      CF_API_KEY: ${{ secrets.CURSEFORGE_API_TOKEN }}
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Check out the repo (full history, for the changelog and version)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Package and upload
+        uses: BigWigsMods/packager@v2

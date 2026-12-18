@@ -1,0 +1,14 @@
+# BigWigs packager output
+.release/
+*.zip
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Local backups
+*_backup_*/
