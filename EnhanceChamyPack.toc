@@ -8,7 +8,13 @@
 ## X-Curse-Project-ID: 0
 
 EnhanceChamyPack.lua
+Native.lua
 TotemTracker.lua
+TotemBar.lua
 Maelstrom.lua
+MaelstromArcs.lua
+Gear.lua
+ProcList.lua
 Windfury.lua
+Procs.lua
 Options.lua

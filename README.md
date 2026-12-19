@@ -8,26 +8,29 @@ Type `/ecp` in game to open the settings window.
 
 - **Attack warnings**: blinking `NOT ATTACKING`, `TOO FAR` and `WRONG WAY` text, with an optional sound.
 - **Swing timer** bar.
-- **Cooldown tracker**: countdown, a "ready soon" warning, then a glow, sound and splash when the spell is ready. Drag spells from your spellbook onto the Cooldowns box, or use `/ecp cd add`.
-- **Buff bar** that highlights totem buffs and any buffs you choose to watch.
-- **Totem tracker**: an icon for each totem you care about (Windfury, Grace of Air, Strength of Earth, Mana Spring, ...). It lights up with a clock sweep while you have the buff, turns grey when you don't, and in combat a red light runs around the border. Your own totems are shown large; other Shamans' totems in your group are shown smaller with their name.
-- **Maelstrom Weapon bar** with a `MAELSTROM READY` alert and optional sound.
-- **Clearcasting** (Elemental Focus) alert.
+- **Cooldown tracker**: countdown, a "ready soon" warning, then a ready alert, set per skill (its Options page). Visuals: the tracker icon fades in and grows, a big spell icon pops up above the alert text, and a blinking `<Skill> READY` line. Sounds can play on any game sound channel, up to 3x louder. Add spells by typing (matching spells from your spellbook pop up), with **Find my cooldowns**, by dragging them from your spellbook, or with `/ecp cd add`, and drag them in the list to change the order. Icons sit in a row with an adjustable gap, or in **free placement**, where you drag each icon anywhere and it snaps to the other icons' edges.
+- **Track Totems**: an icon for each totem you care about (Windfury, Grace of Air, Strength of Earth, Mana Spring, ...), yours and other Shamans'. It lights up while you have the buff, turns grey when you're out of range, and in combat a red light runs around the border. Totems that give no buff (Searing, Magma, Tremor, ...) always stay in color. Tremor Totem shows each pulse with a ring and a bar counting to the next one. Order is Earth, Fire, Water, Air. Only your own totems show the timer; other Shamans' totems are slightly smaller, in a row under yours, and only the ones you don't have down.
+- **Maelstrom Weapon** as a bar, or as the game's lightning art lighting up one piece per stack, with a `MAELSTROM READY` alert and optional sound.
+- **Clearcasting** (Elemental Focus) and **Flurry** alerts.
+- **Proc alerts as text, icon, or both**: Maelstrom ready, Clearcasting and Flurry can show as a big spell icon with a glow (it fades in and grows) instead of (or as well as) text.
+- **Weapon imbue warning**: `NO WEAPON IMBUE` when a weapon has no Windfury / Flametongue / Frostbrand / Rockbiter imbue. Show it always, in combat only, out of combat only, or never.
 - **Windfury proc** sound and `WINDFURY!` flash, for both Windfury Weapon and Windfury Totem procs.
+- **Fight stats** moved to their own addon, **Enhance Chamy Stats** (`/ecs`). It works without this pack.
+- **Sounds**: a set of built-in game sounds, plus every sound from SharedMedia if another addon (DBM, Details, ...) provides it. Every sound setting has the same Sound, Channel and Loudness (up to 3x) menus.
 
-Characters that are not Shamans get only the totem tracker.
+Characters that are not Shamans get only Track Totems.
 
 ## Required setup: Cooldown Manager "Tracked Buffs"
 
 In combat, WoW: Forever hides buff information from addons. Blizzard's own **Cooldown Manager** can still see those buffs, so this addon reads them from the Cooldown Manager's icons. For this to work you need to add these buffs to the Cooldown Manager's **Tracked Buffs**:
 
 1. Open the Cooldown Manager settings (Options > Gameplay Enhancements > Cooldown Manager, or the Edit Mode Cooldown Manager window).
-2. Under **Tracked Buffs**, add **Maelstrom Weapon**.
+2. Under **Tracked Buffs**, add **Maelstrom Weapon**, and **Clearcasting** and **Flurry** if you use those alerts.
 3. Also add the **totem buffs** you want tracked in combat (for example Windfury Totem, Grace of Air, Strength of Earth, Mana Spring).
 
 The Cooldown Manager bars or icons can be placed out of the way, but they must be enabled.
 
-Without this step, the Maelstrom bar and totem tracker still work out of combat but can't see these buffs in combat. Full Maelstrom stacks are still detected in combat, because the addon checks whether Lightning Bolt is free and instant.
+Without this step, the Maelstrom bar and Track Totems still work out of combat but can't see these buffs in combat. Full Maelstrom stacks are still detected in combat, because the addon checks whether Lightning Bolt is free and instant.
 
 ## Install
 
@@ -48,15 +51,15 @@ Without this step, the Maelstrom bar and totem tracker still work out of combat 
 | `/ecp unlock` / `/ecp move` | Unlock frames so you can drag them; drop spells onto the Cooldowns box |
 | `/ecp lock` | Lock frames |
 | `/ecp resetpos` | Move all frames back to their default spots |
+
+While frames are unlocked, a grid shows in the background and dropped frames snap to the screen center, other frames and the grid (hold Shift to place freely).
 | `/ecp test` | Preview everything |
 | `/ecp toggle` | Turn the attack warnings on/off |
 | `/ecp ooc` | Warn before combat starts |
 | `/ecp swing` | Show a green `ATTACKING` while you are attacking |
 | `/ecp timer` | Turn the swing timer on/off |
-| `/ecp splash` | Turn the blinking READY alerts for skills on/off |
+| `/ecp splash` | Turn the blinking READY text on/off for every tracked skill |
 | `/ecp warnsound <sound>` | Sound for NOT ATTACKING / TOO FAR |
-| `/ecp buffs all \| totems \| off` | What the buff bar shows |
-| `/ecp watch <buff>` / `/ecp unwatch <buff>` | Highlight a buff on the buff bar, or stop highlighting it |
 | `/ecp scale <0.5-3>` | Scale of the whole HUD |
 | `/ecp reset` | Reset positions and settings (your tracked spells are kept) |
 
@@ -81,8 +84,9 @@ Without this step, the Maelstrom bar and totem tracker still work out of combat 
 | `/ecp totem raid` | Include the whole raid, not just your party |
 | `/ecp totem big <size>` / `small <size>` | Icon size for your totems / other Shamans' totems |
 | `/ecp totem ants combat \| always \| off` | Red running border when the buff is missing |
+| `/ecp totem tremor [seconds]` | Tremor pulse display on/off, or set the time between pulses |
 | `/ecp totem mineall` | Always show all of your own totems, or only watched ones |
-| `/ecp totem bar` | Turn the totem tracker on/off |
+| `/ecp totem bar` | Turn Track Totems on/off |
 
 **Maelstrom Weapon: `/ecp maelstrom ...` (or `/ecp mw ...`)**
 
@@ -90,7 +94,8 @@ Without this step, the Maelstrom bar and totem tracker still work out of combat 
 | --- | --- |
 | `/ecp maelstrom toggle` / `splash` | Bar on/off / `MAELSTROM READY` alert on/off |
 | `/ecp maelstrom alert <1-5>` | Number of stacks that triggers the alert |
-| `/ecp maelstrom sound <sound>` | Sound at full stacks |
+| `/ecp maelstrom sound <sound>` | Alert sound (plays at the "Alert at" stack count) |
+| `/ecp maelstrom look bar \| lightning` | Bar or lightning art |
 | `/ecp maelstrom width <80-500>` | Bar width |
 
 Settings are saved per account in `EnhanceChamyPackDB`.

@@ -22,15 +22,15 @@ local TOTEM_PROC_CATEGORY = 2619
 local last = { weapon = 0, totem = 0 }
 
 local function Proc(kind)
-    local db = ns.db
-    if not db or not db.wfEnabled then return end
-    if kind == "weapon" and not db.wfWeapon then return end
-    if kind == "totem" and not db.wfTotem then return end
     -- the same proc can arrive through both events: count it once
     local now = GetTime()
     if now - last[kind] < 0.25 then return end
     last[kind] = now
-    ns.PlayAlert(db.wfSound)
+    local db = ns.db
+    if not db or not db.wfEnabled then return end
+    if kind == "weapon" and not db.wfWeapon then return end
+    if kind == "totem" and not db.wfTotem then return end
+    ns.PlaySetting(db, "wfSound")
     if db.wfText and ns.Flash then ns.Flash("WINDFURY!", 1.2) end
 end
 ns.TestWindfury = function() last.weapon = 0 Proc("weapon") end

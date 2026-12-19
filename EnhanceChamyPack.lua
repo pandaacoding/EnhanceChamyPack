@@ -1,8 +1,10 @@
--- Enhance Chamy Pack for WoW: Forever (v1.3.0)
+-- Enhance Chamy Pack for WoW: Forever
 --  * Blinking "NOT ATTACKING" / "TOO FAR" / "WRONG WAY" warnings (optional sound)
 --  * Swing timer bar
---  * Cooldown tracker: countdown, "soon" warning, glow + sound + splash when ready
---  * Buff bar with totem buffs highlighted
+--  * Cooldown tracker: countdown, "soon" warning, glow + sound + splash when ready;
+--    icons in a row or placed freely (snapping to each other's edges)
+-- Other files: TotemTracker, Maelstrom (+ Clearcasting, Flurry), Windfury, Procs
+-- (proc icons, weapon imbue warning), Options (settings window).
 -- Slash command: /ecp (opens the settings window)
 
 local ADDON_NAME, ns = ...
@@ -21,62 +23,118 @@ local FONTS = {
 -- Settings
 ---------------------------------------------------------------------------
 local DEFAULTS = {
-    -- default layout matches the "Enhance Chamy Pack HUD" design
-    statusPoint = { "CENTER", "CENTER", 0, -75 },
-    swingPoint  = { "CENTER", "CENTER", 0, -125 },
-    cdPoint     = { "CENTER", "CENTER", 0, -185 },
-    buffPoint   = { "BOTTOMLEFT", "BOTTOMLEFT", 40, 150 },
-    splashPoint = { "CENTER", "CENTER", 0, 235 },
+    -- Default layout (Chamy's HUD): alert text up top, a centered column below the
+    -- character (imbue warning, attack warning, proc icons, Maelstrom, swing timer,
+    -- cooldowns), totems to the left. Offsets are from the screen center.
+    statusPoint = { "CENTER", "CENTER", 0, -60 },
+    swingPoint  = { "CENTER", "CENTER", 0, -176 },
+    cdPoint     = { "CENTER", "CENTER", 0, -203 },
+    splashPoint = { "CENTER", "CENTER", 0, 145 },
+    bigPoint = { "CENTER", "CENTER", 0, 215 },   -- big "ready" icons (just above the alert text)
+    -- Moving frames (Move frames): grid in the background, snapping on drop
+    grid = true,             -- show a grid while frames are unlocked
+    gridSize = 32,           -- grid spacing, counted out from the screen center
+    gridSnap = true,         -- a dropped frame's center snaps to a nearby grid line
+    frameSnap = true,        -- a dropped frame snaps to the screen center and other frames' edges/centers
     locked = true,
     enabled = true,
     showOutOfCombat = false,
     showAttacking = false,
     warnSound = "none",      -- sound when NOT ATTACKING / TOO FAR appears
     swingBar = true,
-    buffMode = "all",        -- all / totems / off
+    swingWidth = 220,
     scale = 1.0,
     -- Display settings for each part (Settings > Display)
-    -- vis: "always", "combat" (in combat only) or "hidden"
+    -- vis: "always", "combat" (in combat only), "ooc" (out of combat only) or "hidden"
     look = {
-        status = { vis = "always", scale = 1, alpha = 1, font = "Morpheus", size = 30, color = { 0.80, 0.07, 0.07 } },
-        alert  = { vis = "combat", scale = 1, alpha = 1, font = "Morpheus", size = 34, color = { 1.00, 0.82, 0.29 } },
+        status = { vis = "combat", scale = 1, alpha = 1, font = "Friz Quadrata", size = 30, color = { 0.80, 0.07, 0.07 } },
+        alert  = { vis = "combat", scale = 1, alpha = 1, font = "Friz Quadrata", size = 34, color = { 1.00, 0.82, 0.29 } },
         swing  = { vis = "combat", scale = 1, alpha = 1 },
-        mw     = { vis = "always", scale = 1, alpha = 1 },
+        mw     = { vis = "combat", scale = 0.8, alpha = 1 },
         cds    = { vis = "always", scale = 1, alpha = 1 },
         totems = { vis = "always", scale = 1, alpha = 1 },
-        buffs  = { vis = "always", scale = 1, alpha = 1 },
     },
-    watch = {},              -- extra buff names to highlight
     spells = {},             -- tracked cooldowns: { id = 123, sound = "none" }
     soon = 3,                -- seconds left that count as "ready soon"
     splash = true,           -- big "<Spell> READY" text
     cdHideReady = false,     -- true = only show icons that are on cooldown
-    cdIconSize = 48,
-    cdLabels = true,         -- spell name under each cooldown icon
+    cdIconSize = 32,
+    cdLabels = false,        -- spell name under each cooldown icon
+    cdGap = 1,               -- space between icons (row layout and snapping)
+    cdLayout = "row",        -- "row" = centered row, "free" = drag each icon anywhere
+    cdSnap = true,           -- free layout: snap a dropped icon to other icons' edges
+    cdPos = {},              -- free layout: [spellID] = { x, y } of the icon's center from the group's center
+    -- When a tracked skill becomes ready
+    -- (each tracked skill has its own sound / channel / loudness / pop / big icon / text;
+    --  these older shared settings only seed skills saved by older versions)
+    cdAlertMode = "both",
+    cdChannel = "Master",    -- sound channel: its volume slider in the game's Audio settings controls these sounds
+    cdLoud = 1,              -- 1-3: the sound is played this many times at once (louder)
+    cdPop = true,
+    cdBigIcon = true,
+    cdInvert = false,        -- icon colors: false = ready in color, on cooldown grey; true = the other way round
     seeded = false,          -- Enhancement skills added on first login
 }
 
 ns.DEFAULTS = DEFAULTS
 
--- Built-in sounds. You can also use any sound kit number, e.g. /ecp cd sound Stormstrike 8959
-local SOUNDS = {
-    raidwarning = 8959,
-    readycheck  = 8960,
-    alarm       = 12889,
-    alarm2      = 12867,
-    whisper     = 3081,
-    wolf        = 1018,
+-- Built-in sounds: key, label, sound kit ID. Any sound kit number works too,
+-- e.g. /ecp cd sound Stormstrike 8959. Sounds from SharedMedia (installed with DBM,
+-- Details and many other addons) are added to the lists as well.
+local SOUND_LIST = {
+    { "wolf",        "Wolf howl",        1018 },
+    { "readycheck",  "Ready check",      8960 },
+    { "raidwarning", "Raid warning",     8959 },
+    { "alarm",       "Alarm",            12889 },
+    { "alarm2",      "Alarm 2",          12867 },
+    { "whisper",     "Whisper",          3081 },
+    { "ping",        "Map ping",         3175 },
+    { "bossemote",   "Boss emote",       37666 },
+    { "toast",       "Battle.net toast", 18019 },
+    { "invite",      "Group invite",     880 },
+    { "levelup",     "Level up",         888 },
+    { "auction",     "Auction house",    5274 },
+    { "epic",        "Epic loot",        31578 },
+    { "legendary",   "Legendary loot",   63971 },
 }
+local SOUNDS, SOUND_LABEL = {}, {}
+for _, s in ipairs(SOUND_LIST) do
+    SOUNDS[s[1]] = s[3]
+    SOUND_LABEL[s[1]] = s[2]
+end
 
 ns.SOUNDS = SOUNDS
 
-local TOTEM_BUFFS = {
-    ["Strength of Earth"] = true, ["Stoneskin"] = true, ["Grace of Air"] = true,
-    ["Mana Spring"] = true, ["Healing Stream"] = true, ["Fire Resistance"] = true,
-    ["Frost Resistance"] = true, ["Nature Resistance"] = true, ["Tranquil Air"] = true,
-    ["Windwall"] = true, ["Grounding Totem Effect"] = true, ["Mana Tide"] = true,
-    ["Wrath of Air Totem"] = true, ["Totem of Wrath"] = true, ["Windfury Totem"] = true,
-}
+-- LibSharedMedia, if another addon loaded it (DBM, Details, ...)
+local function SharedMedia()
+    local LS = _G.LibStub
+    if not LS then return nil end
+    local ok, lib = pcall(LS, "LibSharedMedia-3.0", true)
+    if ok then return lib end
+    return nil
+end
+
+-- Every sound choice for the settings window: "none", the built-ins, then "lsm:<name>"
+ns.SoundChoices = function()
+    local list = { "none" }
+    for _, s in ipairs(SOUND_LIST) do list[#list + 1] = s[1] end
+    local lib = SharedMedia()
+    if lib then
+        local ok, names = pcall(lib.List, lib, "sound")
+        if ok and type(names) == "table" then
+            for _, name in ipairs(names) do
+                if name ~= "None" then list[#list + 1] = "lsm:" .. name end
+            end
+        end
+    end
+    return list
+end
+
+ns.SoundLabel = function(v)
+    if v == nil or v == "none" then return "None" end
+    if type(v) == "string" and v:sub(1, 4) == "lsm:" then return v:sub(5) end
+    return SOUND_LABEL[v] or tostring(v)
+end
 
 ns.FONT_NAMES = { "Morpheus", "Friz Quadrata", "Arial Narrow", "Skurri" }
 
@@ -148,16 +206,6 @@ local function IsCurrent(spellID)
     return ok and r and true or false
 end
 
-local function GetBuff(i)
-    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-        local a = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
-        if not a then return nil end
-        return a.name, a.icon, a.applications, a.duration, a.expirationTime
-    end
-    local name, icon, count, _, duration, expirationTime = UnitBuff("player", i)
-    return name, icon, count, duration, expirationTime
-end
-
 -- WoW: Forever runs on the modern client, which can hide ("secret") buff and cooldown
 -- values from addons during combat. Never do math on those; hand them to widgets instead.
 local function IsSecret(v)
@@ -165,15 +213,79 @@ local function IsSecret(v)
 end
 ns.IsSecret = IsSecret
 
-local function PlayAlert(sound)
+-- channel: "Master", "SFX", "Dialog", "Ambience" or "Music" (each has its own volume
+-- slider in the game's Audio settings). times: 1-3 copies at once = louder. WoW gives
+-- addons no volume control per sound, so these two are how loudness is set.
+local CHANNELS = { Master = true, SFX = true, Dialog = true, Ambience = true, Music = true }
+local function PlayAlert(sound, channel, times)
     if not sound or sound == "none" then return end
-    local id = SOUNDS[sound] or tonumber(sound)
-    if id then
-        PlaySound(id, "Master")
-    elseif type(sound) == "string" and sound:find("\\") then
-        PlaySoundFile(sound, "Master")
+    channel = CHANNELS[channel] and channel or "Master"
+    times = math.max(1, math.min(3, math.floor(tonumber(times) or 1)))
+    local play
+    if type(sound) == "string" and sound:sub(1, 4) == "lsm:" then
+        local lib = SharedMedia()
+        local ok, path = false, nil
+        if lib then ok, path = pcall(lib.Fetch, lib, "sound", sound:sub(5), true) end
+        if ok and path then play = function() PlaySoundFile(path, channel) end end
+    else
+        local id = SOUNDS[sound] or tonumber(sound)
+        if id then
+            play = function() PlaySound(id, channel, false) end
+        elseif type(sound) == "string" and sound:find("\\") then
+            play = function() PlaySoundFile(sound, channel) end
+        end
+    end
+    if play then
+        for _ = 1, times do pcall(play) end
     end
 end
+
+-- A sound setting saved as t[key], with its channel in t[key .. "Channel"] and its
+-- loudness in t[key .. "Loud"] (e.g. warnSound, warnSoundChannel, warnSoundLoud)
+local function PlaySetting(t, key)
+    if not t then return end
+    PlayAlert(t[key], t[key .. "Channel"], t[key .. "Loud"])
+end
+ns.PlaySetting = PlaySetting
+
+---------------------------------------------------------------------------
+-- Fade in + grow animation (ready skills, proc icons)
+---------------------------------------------------------------------------
+local function ScaleAnim(g, from, to, duration, order)
+    local a = g:CreateAnimation("Scale")
+    if a.SetScaleFrom then
+        a:SetScaleFrom(from, from)
+        a:SetScaleTo(to, to)
+    else
+        a:SetFromScale(from, from)
+        a:SetToScale(to, to)
+    end
+    a:SetDuration(duration)
+    a:SetOrder(order)
+    if a.SetSmoothing then a:SetSmoothing("OUT") end
+    return a
+end
+
+local function AlphaAnim(g, from, to, duration, order)
+    local a = g:CreateAnimation("Alpha")
+    a:SetFromAlpha(from)
+    a:SetToAlpha(to)
+    a:SetDuration(duration)
+    a:SetOrder(order)
+    return a
+end
+
+-- The frame fades in while it grows from half size to full size
+local function PopIn(f)
+    if not f.popIn then
+        f.popIn = f:CreateAnimationGroup()
+        AlphaAnim(f.popIn, 0, 1, 0.3, 1)
+        ScaleAnim(f.popIn, 0.4, 1, 0.3, 1)
+    end
+    f.popIn:Stop()
+    f.popIn:Play()
+end
+ns.PopIn = PopIn
 
 local function FormatTime(sec)
     if sec >= 3600 then return string.format("%dh", math.floor(sec / 3600 + 0.5)) end
@@ -190,16 +302,199 @@ end
 ---------------------------------------------------------------------------
 local movables = {}
 
+---------------------------------------------------------------------------
+-- Grid + snapping while frames are unlocked
+---------------------------------------------------------------------------
+local SNAP_DIST = 10   -- screen units: closer than this snaps
+local grid             -- full-screen grid (built the first time it's shown)
+local guideV, guideH   -- gold lines showing what a dragged frame will snap to
+
+local function BuildGrid()
+    grid = CreateFrame("Frame", nil, UIParent)
+    grid:SetAllPoints(UIParent)
+    grid:SetFrameStrata("BACKGROUND")
+    grid:EnableMouse(false)
+    grid.lines = {}
+    local function Guide()
+        local t = UIParent:CreateTexture(nil, "OVERLAY")
+        t:SetColorTexture(0.984, 0.820, 0.471, 0.9)
+        t:Hide()
+        return t
+    end
+    guideV, guideH = Guide(), Guide()
+end
+
+-- Lines every gridSize units out from the screen center; the center lines are gold
+local function DrawGrid()
+    if not grid then BuildGrid() end
+    local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+    local g = math.max(8, db.gridSize or 32)
+    local key = W .. "x" .. H .. ":" .. g
+    if grid.key == key then return end
+    grid.key = key
+    for _, t in ipairs(grid.lines) do t:Hide() end
+    local n = 0
+    local function Line(vertical, pos, center, major)
+        n = n + 1
+        local t = grid.lines[n]
+        if not t then
+            t = grid:CreateTexture(nil, "BACKGROUND")
+            grid.lines[n] = t
+        end
+        t:ClearAllPoints()
+        if vertical then
+            t:SetPoint("TOPLEFT", grid, "TOPLEFT", pos, 0)
+            t:SetPoint("BOTTOMLEFT", grid, "BOTTOMLEFT", pos, 0)
+            t:SetWidth(center and 2 or 1)
+        else
+            t:SetPoint("BOTTOMLEFT", grid, "BOTTOMLEFT", 0, pos)
+            t:SetPoint("BOTTOMRIGHT", grid, "BOTTOMRIGHT", 0, pos)
+            t:SetHeight(center and 2 or 1)
+        end
+        if center then
+            t:SetColorTexture(0.984, 0.820, 0.471, 0.55)
+        else
+            t:SetColorTexture(1, 1, 1, major and 0.16 or 0.07)
+        end
+        t:Show()
+    end
+    for i = 0, math.ceil(W / 2 / g) do
+        for _, side in ipairs(i == 0 and { 1 } or { 1, -1 }) do
+            local x = W / 2 + side * i * g
+            if x >= 0 and x <= W then Line(true, x, i == 0, i % 4 == 0) end
+        end
+    end
+    for i = 0, math.ceil(H / 2 / g) do
+        for _, side in ipairs(i == 0 and { 1 } or { 1, -1 }) do
+            local y = H / 2 + side * i * g
+            if y >= 0 and y <= H then Line(false, y, i == 0, i % 4 == 0) end
+        end
+    end
+end
+
+local function ShowGrid(on)
+    if on then
+        DrawGrid()
+        grid:Show()
+    elseif grid then
+        grid:Hide()
+    end
+end
+
+-- A frame's edges in screen units
+local function Rect(f)
+    local l, r, t, b = f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom()
+    if not (l and r and t and b) then return nil end
+    local s = f:GetScale()
+    return l * s, r * s, t * s, b * s
+end
+
+-- How far to move so one of "mine" lands on the nearest target (0 if none is close)
+local function SnapAxis(mine, targets)
+    local bestD, at
+    for _, m in ipairs(mine) do
+        for _, t in ipairs(targets) do
+            local d = t - m
+            if math.abs(d) <= SNAP_DIST and (not bestD or math.abs(d) < math.abs(bestD)) then
+                bestD, at = d, t
+            end
+        end
+    end
+    return bestD or 0, at
+end
+
+-- Where a dropped frame should go: its edges or center line up with the screen center
+-- or another frame's edges / center; otherwise its center goes to a nearby grid line.
+-- Returns the move (dx, dy) and the lines it snapped to (for the gold guides).
+local function ComputeSnap(frame)
+    if IsShiftKeyDown() then return 0, 0 end   -- Shift: place freely
+    local l, r, t, b = Rect(frame)
+    if not l then return 0, 0 end
+    local cx, cy = (l + r) / 2, (t + b) / 2
+    local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+    local dx, dy, ax, ay = 0, 0, nil, nil
+    if db.frameSnap then
+        local xs, ys = { W / 2 }, { H / 2 }
+        for f in pairs(movables) do
+            if f ~= frame and f:IsShown() then
+                local fl, fr, ft, fb = Rect(f)
+                if fl then
+                    xs[#xs + 1], xs[#xs + 2], xs[#xs + 3] = fl, fr, (fl + fr) / 2
+                    ys[#ys + 1], ys[#ys + 2], ys[#ys + 3] = ft, fb, (ft + fb) / 2
+                end
+            end
+        end
+        dx, ax = SnapAxis({ cx, l, r }, xs)
+        dy, ay = SnapAxis({ cy, t, b }, ys)
+    end
+    if db.grid and db.gridSnap then
+        local g = math.max(8, db.gridSize or 32)
+        if not ax then
+            local gx = W / 2 + math.floor((cx - W / 2) / g + 0.5) * g
+            if math.abs(gx - cx) <= SNAP_DIST then dx, ax = gx - cx, gx end
+        end
+        if not ay then
+            local gy = H / 2 + math.floor((cy - H / 2) / g + 0.5) * g
+            if math.abs(gy - cy) <= SNAP_DIST then dy, ay = gy - cy, gy end
+        end
+    end
+    return dx, dy, ax, ay
+end
+
+local function ShowGuides(ax, ay)
+    if not guideV then BuildGrid() end
+    if ax then
+        guideV:ClearAllPoints()
+        guideV:SetPoint("TOPLEFT", UIParent, "TOPLEFT", ax, 0)
+        guideV:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", ax, 0)
+        guideV:SetWidth(1)
+        guideV:Show()
+    else
+        guideV:Hide()
+    end
+    if ay then
+        guideH:ClearAllPoints()
+        guideH:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, ay)
+        guideH:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0, ay)
+        guideH:SetHeight(1)
+        guideH:Show()
+    else
+        guideH:Hide()
+    end
+end
+
 local function MakeMovable(frame, key, label, lookKey)
     frame.lookKey = lookKey
     frame:SetMovable(true)
     frame:SetClampedToScreen(true)
     frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    frame:SetScript("OnDragStart", function(self)
+        self:StartMoving()
+        -- while dragging, show the lines it would snap to
+        self.snapWatch = self.snapWatch or CreateFrame("Frame", nil, self)
+        self.snapWatch:SetScript("OnUpdate", function()
+            local _, _, ax, ay = ComputeSnap(self)
+            ShowGuides(ax, ay)
+        end)
+    end)
     frame:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
-        local point, _, relPoint, x, y = self:GetPoint()
-        db[key] = { point, relPoint, x, y }
+        if self.snapWatch then self.snapWatch:SetScript("OnUpdate", nil) end
+        ShowGuides(nil, nil)
+        -- Save the frame's center in screen (UIParent) units, not in the frame's own
+        -- scaled units, so changing its Size later grows it in place instead of moving it.
+        local s = self:GetScale()
+        local cx, cy = self:GetCenter()
+        if cx and cy then
+            local dx, dy = ComputeSnap(self)
+            cx, cy = cx * s + dx, cy * s + dy
+            db[movables[self] or key] = { "CENTER", "BOTTOMLEFT", cx, cy - (self.yShift or 0) }
+            self:ClearAllPoints()
+            self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx / s, cy / s)
+        else
+            local point, _, relPoint, x, y = self:GetPoint()
+            db[movables[self] or key] = { point, relPoint, x * s, y * s - (self.yShift or 0) }
+        end
     end)
     frame.bg = frame:CreateTexture(nil, "BACKGROUND")
     frame.bg:SetAllPoints()
@@ -216,7 +511,7 @@ end
 local function ForwardDrag(child, parent)
     child:RegisterForDrag("LeftButton")
     child:SetScript("OnDragStart", function()
-        if db and not db.locked then parent:StartMoving() end
+        if db and not db.locked then parent:GetScript("OnDragStart")(parent) end
     end)
     child:SetScript("OnDragStop", function()
         if db and not db.locked then parent:GetScript("OnDragStop")(parent) end
@@ -228,7 +523,12 @@ local function ResetPositions()
         local d = DEFAULTS[key]
         db[key] = { d[1], d[2], d[3], d[4] }
     end
+    if ns.LineUp then ns.LineUp() end   -- the default spots: everything lined up
 end
+
+-- A frame that saves its spot under another key (the Maelstrom bar and the lightning
+-- keep separate spots)
+ns.SetMovableKey = function(frame, key) if movables[frame] then movables[frame] = key end end
 
 ns.Print, ns.PlayAlert, ns.FormatTime, ns.MakeMovable = Print, PlayAlert, FormatTime, MakeMovable
 ns.ForwardDrag = ForwardDrag
@@ -262,7 +562,8 @@ local attackSlot
 local testMode = false
 local warningShown, lastWarnSound = false, 0
 
--- Should this part be visible right now? (Display: always / in combat only / hidden)
+-- Should this part be visible right now?
+-- (Display: always / in combat only / out of combat only / hidden)
 local function Allowed(key)
     -- Non-Shamans get the totem tracker only
     if not ns.isShaman and key ~= "totems" then return false end
@@ -271,6 +572,7 @@ local function Allowed(key)
     local v = l and l.vis or "always"
     if v == "hidden" then return false end
     if v == "combat" then return UnitAffectingCombat("player") and true or false end
+    if v == "ooc" then return not UnitAffectingCombat("player") end
     return true
 end
 ns.Allowed = Allowed
@@ -282,6 +584,10 @@ end
 local function FontFor(l)
     return FONTS[l.font] or FONT_BIG
 end
+ns.FontFor = FontFor
+
+-- Proc alert style: "text", "icon" or "both". Text shows for "text" and "both".
+local function TextStyle(style) return style ~= "icon" end
 
 local function FindAttackSlot()
     attackSlot = nil
@@ -327,7 +633,7 @@ local function SetStatus(text, blink)
     if blink then
         if not status.blink:IsPlaying() then status.blink:Play() end
         if not warningShown and GetTime() - lastWarnSound > 3 then
-            PlayAlert(db.warnSound)
+            PlaySetting(db, "warnSound")
             lastWarnSound = GetTime()
         end
         warningShown = true
@@ -338,7 +644,7 @@ local function SetStatus(text, blink)
     end
 end
 
-local RED, ORANGE, YELLOW, GREEN = "|cffcc1111", "|cffff7a00", "|cffffdd00", "|cff33ff33"
+local RED, YELLOW, GREEN = "|cffcc1111", "|cffffdd00", "|cff33ff33"
 
 local function UpdateStatus()
     if not Allowed("status") then
@@ -515,9 +821,9 @@ local function UpdateAlerts()
     end
     if testMode or not db.locked then
         NextRow("MAELSTROM READY")
-        NextRow("Stormstrike READY")
+        NextRow("STORMSTRIKE READY")
     else
-        if db.mwEnabled and db.mwSplash then
+        if db.mwEnabled and db.mwSplash and TextStyle(db.mwStyle) then
             if ns.mwFull then
                 NextRow("MAELSTROM READY")
             elseif ns.mwSecret and ns.mwActive then
@@ -529,10 +835,13 @@ local function UpdateAlerts()
                 pcall(r.sb.SetValue, r.sb, ns.mwStacks)
             end
         end
-        if db.ccAlert and ns.ccActive then NextRow("CLEARCASTING") end
-        if db.splash then
-            for _, name in ipairs(readyAlerts) do NextRow(name .. " READY") end
+        if db.ccAlert and ns.ccActive and TextStyle(db.ccStyle) then NextRow("CLEARCASTING") end
+        if db.flAlert and ns.flActive and TextStyle(db.flStyle) then NextRow("FLURRY") end
+        -- procs found on your talents / gear and switched on (Settings > Procs / On-Use)
+        for _, p in ipairs(ns.ProcExtras and ns.ProcExtras() or {}) do
+            if ns.procActive and ns.procActive[p.key] and TextStyle(p.style) then NextRow(string.upper(p.name)) end
         end
+        for _, name in ipairs(readyAlerts) do NextRow(string.upper(name) .. " READY") end
     end
     for i = n + 1, #alertRows do alertRows[i]:Hide() end
     splash:SetHeight(math.max(44, n * (size + 8)))
@@ -545,18 +854,135 @@ local function UpdateAlerts()
     end
 end
 
-local function ShowSplash() end   -- the old one-time splash is now the alert area above
+-- Big "ready" icons: the skill's icon fades in and grows just above the alert text,
+-- stays a moment, then fades out while growing a little more
+local BIG = 72
+local bigHolder = CreateFrame("Frame", "EnhanceChamyPackReadyIcons", UIParent)
+bigHolder:SetSize(3 * (BIG + 12) - 12, BIG)   -- room for three side by side
+bigHolder:SetFrameStrata("HIGH")
+bigHolder:SetPoint("CENTER", UIParent, "CENTER", 0, 215)
+-- its own spot: Move frames > "Ready icons" (size / opacity follow the Alert text)
+MakeMovable(bigHolder, "bigPoint", "Ready icons", "alert")
+local bigIcons = {}
+local bigSeq = 0
+
+-- Where each showing icon belongs: one is centered; two or more form a centered row
+-- in the order they came up. Icons glide there (OnUpdate below) instead of jumping.
+local function PlaceBig()
+    local busy = {}
+    for _, b in ipairs(bigIcons) do
+        if b.busy then busy[#busy + 1] = b end
+    end
+    table.sort(busy, function(a, b) return (a.started or 0) < (b.started or 0) end)
+    local step = BIG + 12
+    local first = -(#busy - 1) * step / 2
+    for i, b in ipairs(busy) do b.tx = first + (i - 1) * step end
+end
+bigHolder:SetScript("OnUpdate", function(_, elapsed)
+    local k = math.min(1, elapsed * 12)
+    for _, b in ipairs(bigIcons) do
+        if b.busy and b.tx and b.x ~= b.tx then
+            b.x = b.x + (b.tx - b.x) * k
+            if math.abs(b.tx - b.x) < 0.5 then b.x = b.tx end
+            b:ClearAllPoints()
+            b:SetPoint("CENTER", bigHolder, "CENTER", b.x, 0)
+        end
+    end
+end)
+
+local function NewBigIcon()
+    local f = CreateFrame("Frame", nil, bigHolder)
+    f:SetSize(BIG, BIG)
+    f:Hide()
+    f.glow = f:CreateTexture(nil, "BACKGROUND")
+    f.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    f.glow:SetBlendMode("ADD")
+    f.glow:SetVertexColor(1, 0.85, 0.2)
+    f.glow:SetPoint("CENTER")
+    f.glow:SetSize(BIG * 1.9, BIG * 1.9)
+    f.border = f:CreateTexture(nil, "BORDER")
+    f.border:SetPoint("TOPLEFT", -2, 2)
+    f.border:SetPoint("BOTTOMRIGHT", 2, -2)
+    f.border:SetColorTexture(0, 0, 0, 1)
+    f.icon = f:CreateTexture(nil, "ARTWORK")
+    f.icon:SetAllPoints()
+    f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    f.anim = f:CreateAnimationGroup()
+    AlphaAnim(f.anim, 0, 1, 0.3, 1)
+    ScaleAnim(f.anim, 0.4, 1, 0.3, 1)
+    AlphaAnim(f.anim, 1, 1, 0.8, 2)      -- hold
+    AlphaAnim(f.anim, 1, 0, 0.4, 3)
+    ScaleAnim(f.anim, 1, 1.4, 0.4, 3)
+    f.anim:SetScript("OnFinished", function()
+        f:Hide()
+        f.busy = nil
+        PlaceBig()   -- the rest close the gap
+    end)
+    return f
+end
+
+local function ShowBigReady(icon)
+    if not Allowed("alert") then return end
+    local f
+    for _, b in ipairs(bigIcons) do
+        if not b.busy then f = b break end
+    end
+    if not f then
+        if #bigIcons >= 5 then return end
+        f = NewBigIcon()
+        bigIcons[#bigIcons + 1] = f
+    end
+    f.busy = true
+    f.icon:SetTexture(icon or 134400)
+    -- every icon spawns in the middle; when more than one is up, they slide apart into a
+    -- centered row (oldest on the left), so a new one never lands on top of another
+    bigSeq = bigSeq + 1
+    f.started = bigSeq
+    f.x = 0
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", bigHolder, "CENTER", 0, 0)
+    PlaceBig()
+    f:Show()
+    f.anim:Stop()
+    f.anim:Play()
+end
 
 -- Does this tracked skill get a blinking READY alert? (default: Stormstrike only)
 local function AlertOn(entry, name)
     if entry.alert == nil then return name == "Stormstrike" end
     return entry.alert
 end
-ns.AlertOn = function(entry) return AlertOn(entry, (SpellInfo(entry.id))) end
+
+-- Every tracked skill has its own ready alert (Settings > Cooldowns > a skill's Options):
+--   sound, channel, loud    the sound and how loud
+--   pop                     the icon on the tracker fades in and grows
+--   big                     a big icon above the alert text: fades in, grows and fades away
+--   text                    blinking "<SKILL> READY" text
+-- Skills saved by older versions get theirs from the old shared settings, once.
+local function SkillAlert(entry)
+    if entry.big == nil then
+        local mode = entry.mode or db.cdAlertMode or "both"
+        local on = AlertOn(entry, (SpellInfo(entry.id)))
+        local visual = mode ~= "sound"
+        entry.pop = visual and db.cdPop ~= false
+        entry.big = visual and on and db.cdBigIcon ~= false
+        entry.text = visual and on and db.splash ~= false
+        if mode == "visual" then entry.sound = "none" end
+        entry.channel = entry.channel or db.cdChannel or "Master"
+        entry.loud = entry.loud or db.cdLoud or 1
+        entry.mode, entry.alert = nil, nil
+    end
+    entry.sound = entry.sound or "none"
+    entry.channel = entry.channel or "Master"
+    entry.loud = entry.loud or 1
+    return entry
+end
+ns.SkillAlert = SkillAlert
 
 local cdIcons = {}
 local RebuildCooldowns -- forward
 local SeedEnhancement  -- forward
+local DropCDIcon       -- forward (free layout drag)
 
 local function RemoveSpell(index)
     local entry = table.remove(db.spells, index)
@@ -571,10 +997,22 @@ local function AddSpell(spell)
         return
     end
     for _, e in ipairs(db.spells) do
-        if e.id == id then Print(name .. " is already tracked") return end
+        if e.id == id or SpellInfo(e.id) == name then Print(name .. " is already tracked") return end
     end
-    table.insert(db.spells, { id = id, sound = "none", alert = true })
+    local ss = name == "Stormstrike"
+    table.insert(db.spells, { id = id, sound = "none", channel = "Master", loud = 1, pop = true, big = ss, text = ss })
     Print("now tracking " .. name .. ". Add a sound with: /ecp cd sound " .. name .. " readycheck")
+    RebuildCooldowns()
+end
+
+-- Reorder: move the tracked skill at "from" to position "to" (Settings > Cooldowns list)
+local function MoveSpell(from, to)
+    local n = #db.spells
+    if not (from and to) or from < 1 or from > n then return end
+    to = math.max(1, math.min(n, to))
+    if from == to then return end
+    local e = table.remove(db.spells, from)
+    table.insert(db.spells, to, e)
     RebuildCooldowns()
 end
 
@@ -586,12 +1024,118 @@ local function FindSpellIndex(text)
     end
 end
 
+---------------------------------------------------------------------------
+-- Spellbook: suggestions while typing, and "Find my cooldowns"
+---------------------------------------------------------------------------
+-- Active (non-passive) spells in your spellbook: { id, name, icon }. One entry per
+-- name; with several ranks the last (highest) one in the book wins.
+local function ScanSpellbook()
+    local out, byName = {}, {}
+    local function Add(id, name)
+        if not id then return end
+        if not name then name = SpellInfo(id) end
+        if not name then return end
+        local e = byName[name]
+        if e then
+            e.id = id
+        else
+            e = { id = id, name = name }
+            byName[name] = e
+            out[#out + 1] = e
+        end
+    end
+    if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookItemInfo then
+        local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or 0
+        local SPELL = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell
+        for line = 1, C_SpellBook.GetNumSpellBookSkillLines() do
+            local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
+            if info and not info.shouldHide and not info.offSpecID then
+                for i = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+                    local it = C_SpellBook.GetSpellBookItemInfo(i, bank)
+                    if it and it.spellID and not it.isPassive and not it.isOffSpec
+                        and (not SPELL or it.itemType == SPELL) then
+                        Add(it.spellID, it.name)
+                    end
+                end
+            end
+        end
+    elseif GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemInfo then
+        local book = BOOKTYPE_SPELL or "spell"
+        for tab = 1, GetNumSpellTabs() do
+            local _, _, offset, num = GetSpellTabInfo(tab)
+            for i = offset + 1, offset + num do
+                local kind, id = GetSpellBookItemInfo(i, book)
+                local passive = IsPassiveSpell and IsPassiveSpell(i, book)
+                if kind == "SPELL" and id and not passive then Add(id) end
+            end
+        end
+    end
+    for _, e in ipairs(out) do e.icon = select(2, SpellInfo(e.id)) end
+    return out
+end
+
+local function Spellbook()
+    local ok, list = pcall(ScanSpellbook)
+    return ok and list or {}
+end
+
+-- Tracked by ID or by name (another rank of the same skill counts as tracked)
+local function IsTracked(id, name)
+    name = name or SpellInfo(id)
+    for _, e in ipairs(db.spells) do
+        if e.id == id or (name and SpellInfo(e.id) == name) then return true end
+    end
+    return false
+end
+
+-- Base cooldown in milliseconds (0 if none or unknown)
+local function BaseCooldown(id)
+    if not GetSpellBaseCooldown then return 0 end
+    local ok, cd = pcall(GetSpellBaseCooldown, id)
+    if ok and type(cd) == "number" and not IsSecret(cd) then return cd end
+    return 0
+end
+
+-- Spellbook spells whose names contain the typed text; names that start with it first
+ns.SpellSuggestions = function(text, max)
+    text = (text or ""):lower()
+    if text == "" then return {} end
+    local starts, contains = {}, {}
+    for _, e in ipairs(Spellbook()) do
+        local n = e.name:lower()
+        local at = n:find(text, 1, true)
+        if at == 1 then starts[#starts + 1] = e elseif at then contains[#contains + 1] = e end
+    end
+    local function ByName(a, b) return a.name < b.name end
+    table.sort(starts, ByName)
+    table.sort(contains, ByName)
+    local out = {}
+    for _, list in ipairs({ starts, contains }) do
+        for _, e in ipairs(list) do
+            if #out < (max or 10) then out[#out + 1] = e end
+        end
+    end
+    return out
+end
+
+-- Spellbook spells with a real cooldown (longer than the global cooldown) not tracked yet
+ns.CooldownSpells = function()
+    local out = {}
+    for _, e in ipairs(Spellbook()) do
+        if BaseCooldown(e.id) > 1500 and not IsTracked(e.id, e.name) then out[#out + 1] = e end
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return out
+end
+
 -- First login on a Shaman: track the Enhancement skills you actually know
 local ENHANCE_SPELLS = { "Stormstrike", "Earth Shock", "Flame Shock", "Grounding Totem", "Shamanistic Rage" }
 
 SeedEnhancement = function()
     if db.seeded then return end
     db.seeded = true
+    -- a new profile starts lined up (once the totem bar and spells have loaded)
+    C_Timer.After(3, function() if ns.LineUp then ns.LineUp() end end)
     local _, class = UnitClass("player")
     if class ~= "SHAMAN" or #db.spells > 0 then return end
     local added = {}
@@ -669,20 +1213,58 @@ local function NewCDIcon(i)
     end)
     b:SetScript("OnReceiveDrag", AcceptCursorSpell)
 
-    ForwardDrag(b, cds)
+    -- Dragging: in the free layout an icon moves on its own (Shift+drag moves the
+    -- whole group); in the row layout dragging an icon moves the group.
+    b:SetMovable(true)
+    b:SetClampedToScreen(true)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function(self)
+        if not db or db.locked then return end
+        if db.cdLayout == "free" and not IsShiftKeyDown() then
+            self.dragging = true
+            self:StartMoving()
+        else
+            cds:GetScript("OnDragStart")(cds)
+        end
+    end)
+    b:SetScript("OnDragStop", function(self)
+        if not db or db.locked then return end
+        if self.dragging then
+            self:StopMovingOrSizing()
+            self.dragging = nil
+            DropCDIcon(self)
+        else
+            cds:GetScript("OnDragStop")(cds)
+        end
+    end)
     cdIcons[i] = b
     return b
 end
 
 RebuildCooldowns = function()
+    -- the same skill tracked twice (two ranks): keep the first
+    local seen = {}
+    for i = #db.spells, 1, -1 do
+        local name = SpellInfo(db.spells[i].id)
+        if name then seen[name] = (seen[name] or 0) + 1 end
+    end
+    for i = #db.spells, 1, -1 do
+        local name = SpellInfo(db.spells[i].id)
+        if name and seen[name] > 1 then
+            seen[name] = seen[name] - 1
+            table.remove(db.spells, i)
+        end
+    end
     local size = db.cdIconSize
     for i, e in ipairs(db.spells) do
         local b = cdIcons[i] or NewCDIcon(i)
         local name, icon = SpellInfo(e.id)
+        SkillAlert(e)
         b.index, b.spellID, b.entry, b.name = i, e.id, e, name or "?"
         b.label:SetWidth(size + 14)
         b.label:SetText(db.cdLabels and b.name or "")
         b.icon:SetTexture(icon or 134400)
+        b.tex = icon or 134400
         b:SetSize(size, size)
         b.glow:SetSize(size * 1.9, size * 1.9)
         b.timer:SetFont(STANDARD_TEXT_FONT, math.floor(size * 0.45), "OUTLINE")
@@ -696,33 +1278,152 @@ RebuildCooldowns = function()
     cds:SetHeight(size + (db.cdLabels and 26 or 4))
 end
 
+-- Icon positions are the icon's center measured from the group's center, so resizing
+-- the group's box never shifts the icons.
+local function RowCenterY(size)
+    local height = size + (db.cdLabels and 26 or 4)   -- same height RebuildCooldowns gives the group
+    return height / 2 - 2 - size / 2                   -- icon top sits 2px below the group's top
+end
+
 local function LayoutCooldowns(visible)
-    local size, gap = db.cdIconSize, 12
+    local size, gap = db.cdIconSize, db.cdGap or 12
+    if db.cdLayout == "free" then
+        -- Icons without a saved spot start where the row layout would put them
+        local total = #db.spells * (size + gap) - gap
+        for _, b in ipairs(visible) do
+            if not b.dragging then
+                local p = db.cdPos[b.spellID]
+                if not p then
+                    p = { -total / 2 + size / 2 + (b.index - 1) * (size + gap), RowCenterY(size) }
+                    db.cdPos[b.spellID] = p
+                end
+                b.cx, b.cy = p[1], p[2]
+                b:ClearAllPoints()
+                b:SetPoint("CENTER", cds, "CENTER", b.cx, b.cy)
+            end
+            b:Show()
+        end
+        cds:SetWidth(math.max(200, total))
+        return
+    end
     local n = #visible
-    local width = math.max(200, n * (size + gap) - gap)
-    cds:SetWidth(width)
-    local x = (width - (n * (size + gap) - gap)) / 2
+    local total = n * (size + gap) - gap
+    cds:SetWidth(math.max(200, total))
+    local x, y = -total / 2 + size / 2, RowCenterY(size)
     for _, b in ipairs(visible) do
+        b.cx, b.cy = x, y
         b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", cds, "TOPLEFT", x, -2)
+        b:SetPoint("CENTER", cds, "CENTER", x, y)
         b:Show()
         x = x + size + gap
     end
 end
 
+-- Free layout: nudge a dropped icon onto another icon's edge when it's close
+local SNAP = 10
+local function SnapCDIcon(b, x, y)
+    local size, gap = db.cdIconSize, db.cdGap or 12
+    local stepX = size + gap
+    local stepY = size + gap + (db.cdLabels and 16 or 0)   -- leave room for the name below
+    local bestX, bestDX, bestY, bestDY
+    local function TryX(v)
+        local d = math.abs(v - x)
+        if d <= SNAP and (not bestDX or d < bestDX) then bestX, bestDX = v, d end
+    end
+    local function TryY(v)
+        local d = math.abs(v - y)
+        if d <= SNAP and (not bestDY or d < bestDY) then bestY, bestDY = v, d end
+    end
+    for _, o in ipairs(cdIcons) do
+        if o ~= b and o.index and o:IsShown() and o.cx then
+            TryX(o.cx) TryX(o.cx + stepX) TryX(o.cx - stepX)   -- line up, or sit right beside it
+            TryY(o.cy) TryY(o.cy + stepY) TryY(o.cy - stepY)   -- line up, or sit above / below it
+        end
+    end
+    return bestX or x, bestY or y
+end
+
+DropCDIcon = function(b)
+    local bx, by = b:GetCenter()
+    local gx, gy = cds:GetCenter()
+    if bx and gx then
+        local x, y = bx - gx, by - gy
+        if db.cdSnap then x, y = SnapCDIcon(b, x, y) end
+        db.cdPos[b.spellID] = { x, y }
+        b.cx, b.cy = x, y
+    end
+    b:ClearAllPoints()
+    b:SetPoint("CENTER", cds, "CENTER", b.cx or 0, b.cy or 0)
+end
+
+-- A tracked skill just became ready: its own sound and visuals (Settings > Cooldowns)
+local function ReadyAlert(b, test)
+    local e = SkillAlert(b.entry)
+    if not testMode or test then
+        local sound = e.sound
+        if test and sound == "none" then sound = nil end
+        if sound then PlayAlert(sound, e.channel, e.loud) end
+    end
+    if e.pop and b:IsShown() then PopIn(b) end
+    if e.big then ShowBigReady(b.tex) end
+end
+
+-- When each skill will be ready, by spell ID. In combat the game hides cooldown numbers
+-- from addons, so this is what tells us a skill just came off cooldown: it's set from
+-- the real cooldown while we can see it, and from the cast time + the skill's cooldown
+-- length when the skill is used in combat.
+local readyAt, cdLength = {}, {}
+
+-- Icon color: ready = full color, on cooldown = grey; Settings > Cooldowns > Layout
+-- "Invert icon colors" swaps them. Returns true when the icon is grey.
+local function Paint(b, ready)
+    local grey = (ready and db.cdInvert) or (not ready and not db.cdInvert) or false
+    b.icon:SetDesaturated(grey)
+    if grey then b.icon:SetVertexColor(0.55, 0.55, 0.55) else b.icon:SetVertexColor(1, 1, 1) end
+    return grey
+end
+
 -- Used when the game hides cooldown numbers from addons: the game's own cooldown
--- swipe and countdown still work, we just can't do the glow / "soon" logic.
-local function SecretCooldown(b)
+-- swipe and countdown still work, the ready alert uses readyAt above.
+local function SecretCooldown(b, now)
     b.glowAnim:Stop()
     b.glow:Hide()
-    b.icon:SetDesaturated(false)
-    b.icon:SetVertexColor(1, 1, 1)
+    local at0 = readyAt[b.spellID]
+    Paint(b, not (at0 and now < at0))
     b.timer:SetText("")
     if b.cooldown.SetHideCountdownNumbers then b.cooldown:SetHideCountdownNumbers(false) end
     local s, d = GetCD(b.spellID)
     pcall(b.cooldown.SetCooldown, b.cooldown, s, d)
     b.secret = true
-    return true
+    local at = readyAt[b.spellID]
+    if at and now < at then
+        b.wasOnCD = true
+        return true
+    end
+    readyAt[b.spellID] = nil
+    b.wasOnCD = nil
+    if at then ReadyAlert(b) end   -- only when we know it was on cooldown and that just ended
+    local okU, usable = pcall(IsUsable, b.spellID)
+    if okU and usable and not IsSecret(usable) and b.entry.text then
+        readyAlerts[#readyAlerts + 1] = b.name
+    end
+    return false
+end
+
+-- A tracked skill was cast: remember when it will be ready again
+local function SkillCast(spellID)
+    if not spellID or IsSecret(spellID) then return end
+    local name = SpellInfo(spellID)
+    for _, e in ipairs(db.spells) do
+        if e.id == spellID or (name and SpellInfo(e.id) == name) then
+            local len = cdLength[e.id]
+            if not len then
+                local base = BaseCooldown(e.id)
+                len = base > 0 and base / 1000 or nil
+            end
+            if len then readyAt[e.id] = GetTime() + len end
+        end
+    end
 end
 
 local function UpdateOneCooldown(i, b, now, gcd, hostile)
@@ -734,11 +1435,20 @@ local function UpdateOneCooldown(i, b, now, gcd, hostile)
         local onCD = (duration > gcd and enabled) or not enabled
         local remaining = enabled and math.max(0, start + duration - now) or 0
         if testMode then
-            onCD, remaining, start, duration = (i % 2 == 0), (i % 4 == 0) and 2.4 or 12, now - 3, 15
+            -- every 6 seconds half the skills come off cooldown, so the ready alerts show
+            local cycle = 6
+            local k = math.floor(now / cycle)
+            onCD = (k + i) % 2 == 0
+            start, duration, enabled = k * cycle, cycle, true
+            remaining = start + duration - now
         end
 
         if onCD then
             b.wasOnCD = true
+            if enabled and duration > gcd and not testMode then
+                readyAt[b.spellID] = start + duration
+                cdLength[b.spellID] = duration
+            end
             b.glowAnim:Stop()
             b.glow:Hide()
             if enabled and duration > 0 then b.cooldown:SetCooldown(start, duration) end
@@ -752,33 +1462,31 @@ local function UpdateOneCooldown(i, b, now, gcd, hostile)
                 b.timer:SetTextColor(1, 0.9, 0)
                 b.timer:SetText(string.format("%.1f", remaining))
             else
-                b.icon:SetDesaturated(true)
-                b.icon:SetVertexColor(0.55, 0.55, 0.55)
+                Paint(b, false)
                 b.timer:SetTextColor(1, 1, 1)
                 b.timer:SetText(remaining > 0 and FormatTime(remaining) or "")
             end
         else
             -- READY
+            readyAt[b.spellID] = nil
             if b.wasOnCD then
                 b.wasOnCD = nil
-                PlayAlert(b.entry.sound)
+                ReadyAlert(b)
             end
             b.cooldown:SetCooldown(0, 0)
             b.timer:SetText("")
-            b.icon:SetDesaturated(false)
             b.glow:SetVertexColor(1, 0.85, 0.2)
             local usable, noMana = IsUsable(b.spellID)
             local inRange = hostile and SpellInRange(b.spellID)
-            if noMana then
-                b.icon:SetVertexColor(0.35, 0.45, 1)
-            elseif inRange == false then
-                b.icon:SetVertexColor(1, 0.25, 0.25)
-            elseif not usable then
-                b.icon:SetVertexColor(0.5, 0.5, 0.5)
-            else
-                b.icon:SetVertexColor(1, 1, 1)
+            -- ready: full color (blue = not enough mana, red = target out of range)
+            if not Paint(b, true) then
+                if noMana then
+                    b.icon:SetVertexColor(0.35, 0.45, 1)
+                elseif inRange == false then
+                    b.icon:SetVertexColor(1, 0.25, 0.25)
+                end
             end
-            if usable and AlertOn(b.entry, b.name) then
+            if usable and b.entry.text then
                 readyAlerts[#readyAlerts + 1] = b.name
             end
             if usable and inRange ~= false then
@@ -806,7 +1514,7 @@ local function UpdateCooldowns()
     for i = 1, #db.spells do
         local b = cdIcons[i]
         local ok, onCD = pcall(UpdateOneCooldown, i, b, now, gcd, hostile)
-        if not ok then onCD = SecretCooldown(b) end
+        if not ok then onCD = SecretCooldown(b, now) end
         if onCD or not db.cdHideReady or not db.locked then
             visible[#visible + 1] = b
         else
@@ -818,132 +1526,11 @@ local function UpdateCooldowns()
 end
 
 ---------------------------------------------------------------------------
--- 4) Buff bar
----------------------------------------------------------------------------
-local ICON_SIZE, ICON_GAP, PER_ROW = 30, 6, 10
-
-local buffs = CreateFrame("Frame", "EnhanceChamyPackBuffFrame", UIParent)
-buffs:SetSize(PER_ROW * (ICON_SIZE + ICON_GAP), ICON_SIZE + 20)
-buffs:SetFrameStrata("MEDIUM")
-buffs.label = buffs:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-buffs.label:SetPoint("BOTTOMLEFT", buffs, "TOPLEFT", 0, 2)
-buffs.label:SetJustifyH("LEFT")
-
-local buffIcons = {}
-
-local function GetBuffIcon(i)
-    if buffIcons[i] then return buffIcons[i] end
-    local b = CreateFrame("Frame", nil, buffs)
-    b:SetSize(ICON_SIZE, ICON_SIZE)
-    b.border = b:CreateTexture(nil, "BACKGROUND")
-    b.border:SetPoint("TOPLEFT", -2, 2)
-    b.border:SetPoint("BOTTOMRIGHT", 2, -2)
-    b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetAllPoints()
-    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
-    b.count:SetPoint("BOTTOMRIGHT", 2, -1)
-    b.time = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    b.time:SetPoint("TOP", b, "BOTTOM", 0, -2)
-    b:EnableMouse(true)
-    b:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
-        if self.slot then
-            GameTooltip:SetInventoryItem("player", self.slot)
-        elseif self.auraIndex then
-            GameTooltip:SetUnitBuff("player", self.auraIndex)
-        end
-        GameTooltip:Show()
-    end)
-    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    ForwardDrag(b, buffs)
-    buffIcons[i] = b
-    return b
-end
-
-local function PlaceBuffIcon(b, n)
-    local col = (n - 1) % PER_ROW
-    local row = math.floor((n - 1) / PER_ROW)
-    b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", buffs, "TOPLEFT", col * (ICON_SIZE + ICON_GAP), -row * (ICON_SIZE + 20))
-    b:Show()
-end
-
-local function UpdateBuffs()
-    if db.buffMode == "off" or not Allowed("buffs") then buffs:Hide() return end
-    buffs:Show()
-    local n, totemNames, now = 0, {}, GetTime()
-
-    for i = 1, 40 do
-        local name, icon, count, duration, expirationTime = GetBuff(i)
-        if not name then break end
-        local isTotem = (TOTEM_BUFFS[name] or db.watch[name]) and true or false
-        if isTotem then totemNames[#totemNames + 1] = name end
-        if db.buffMode == "all" or isTotem then
-            n = n + 1
-            local b = GetBuffIcon(n)
-            b.auraIndex, b.slot = i, nil
-            b.icon:SetTexture(icon)
-            b.count:SetText((count and count > 1) and count or "")
-            if isTotem then b.border:SetColorTexture(0.1, 1, 0.1, 1) else b.border:SetColorTexture(0, 0, 0, 1) end
-            if duration and duration > 0 and expirationTime and expirationTime > 0 then
-                b.time:SetText(FormatTime(math.max(0, expirationTime - now)))
-            else
-                b.time:SetText("")
-            end
-            PlaceBuffIcon(b, n)
-        end
-    end
-
-    if GetWeaponEnchantInfo then
-        local hasMain, mainExp, _, _, hasOff, offExp = GetWeaponEnchantInfo()
-        local function AddWeapon(has, expMs, slot)
-            if not has then return end
-            n = n + 1
-            local b = GetBuffIcon(n)
-            b.auraIndex, b.slot = nil, slot
-            b.icon:SetTexture(GetInventoryItemTexture("player", slot))
-            b.count:SetText("")
-            b.border:SetColorTexture(0.2, 0.6, 1, 1)
-            b.time:SetText(expMs and FormatTime(expMs / 1000) or "")
-            PlaceBuffIcon(b, n)
-        end
-        AddWeapon(hasMain, mainExp, 16)
-        AddWeapon(hasOff, offExp, 17)
-    end
-
-    for i = n + 1, #buffIcons do buffIcons[i]:Hide() end
-
-    -- totem buffs are marked by their green border; no text needed
-    buffs.label:SetText("")
-end
-
--- Simple buff bar for when the game hides buff details in combat: icons only
-local function UpdateBuffsSecret()
-    if not Allowed("buffs") then buffs:Hide() return end
-    if db.buffMode ~= "all" or not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return end
-    local n = 0
-    for i = 1, 40 do
-        local a = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
-        if not a then break end
-        n = n + 1
-        local b = GetBuffIcon(n)
-        b.auraIndex, b.slot = i, nil
-        b.icon:SetTexture(a.icon)
-        b.count:SetText("")
-        b.time:SetText("")
-        b.border:SetColorTexture(0, 0, 0, 1)
-        PlaceBuffIcon(b, n)
-    end
-    for i = n + 1, #buffIcons do buffIcons[i]:Hide() end
-end
-
----------------------------------------------------------------------------
 -- Layout / lock
 ---------------------------------------------------------------------------
 -- Small bar at the top of the screen while moving frames or in test mode
 local panel = CreateFrame("Frame", "EnhanceChamyPackMovePanel", UIParent)
-panel:SetSize(520, 62)
+panel:SetSize(640, 62)
 panel:SetPoint("TOP", UIParent, "TOP", 0, -16)
 panel:SetFrameStrata("DIALOG")
 panel:Hide()
@@ -963,12 +1550,14 @@ panel.lock = PanelButton("Lock frames", 115)
 panel.stop = PanelButton("Stop test", 100)
 panel.reset = PanelButton("Reset positions", 130)
 panel.settings = PanelButton("Settings", 100)
+panel.grid = PanelButton("Grid", 70)
 
 local function LayoutPanel()
     local unlocked = not db.locked
     panel:SetShown(unlocked or testMode)
     if unlocked then
-        panel.title:SetText("Enhance Chamy Pack: drag the blue boxes to move them")
+        panel.title:SetText("Enhance Chamy Pack: drag the blue boxes (they snap; hold Shift to place freely)")
+        panel.grid:SetText(db.grid and "Grid: on" or "Grid: off")
     else
         panel.title:SetText("Enhance Chamy Pack: test mode")
     end
@@ -976,8 +1565,9 @@ local function LayoutPanel()
     if unlocked then shown[#shown + 1] = panel.lock end
     if testMode then shown[#shown + 1] = panel.stop end
     if unlocked then shown[#shown + 1] = panel.reset end
+    if unlocked then shown[#shown + 1] = panel.grid end
     shown[#shown + 1] = panel.settings
-    for _, b in ipairs({ panel.lock, panel.stop, panel.reset, panel.settings }) do b:Hide() end
+    for _, b in ipairs({ panel.lock, panel.stop, panel.reset, panel.grid, panel.settings }) do b:Hide() end
     local total = -8
     for _, b in ipairs(shown) do total = total + b:GetWidth() + 8 end
     local x = -total / 2
@@ -991,18 +1581,42 @@ end
 
 local function ApplyLayout()
     local unlocked = not db.locked
+    local combat = InCombatLockdown()
+    if not combat then swing:SetWidth(db.swingWidth or 220) end
     for frame, key in pairs(movables) do
+      -- the totem bar holds clickable spell buttons: the game won't let it move in combat
+      if not (frame.protectedHolder and combat) then
         local p = db[key]
         local l = frame.lookKey and db.look[frame.lookKey]
-        frame:SetScale(db.scale * (l and l.scale or 1))
+        local s = db.scale * (l and l.scale or 1)
+        frame:SetScale(s)
         frame:SetAlpha(l and l.alpha or 1)
         frame:ClearAllPoints()
-        frame:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+        -- positions are stored in screen units; SetPoint offsets are in the frame's scaled units
+        frame:SetPoint(p[1], UIParent, p[2], p[3] / s, (p[4] + (frame.yShift or 0)) / s)
         frame:EnableMouse(unlocked)
         frame.bg:SetShown(unlocked)
         frame.moveLabel:SetShown(unlocked)
+      end
     end
-    cds.hint:SetShown(unlocked)
+    cds.hint:Hide()   -- no help text under the cooldowns in Move frames
+    ShowGrid(unlocked and db.grid)
+    if db.cdLayout == "free" then
+        cds.hint:SetText("Drag an icon to place it (Shift+drag moves the whole group). Drop spells here from your spellbook. Right-click an icon to remove it.")
+    else
+        cds.hint:SetText("Drag spells from your spellbook here. Right-click an icon to remove it.")
+    end
+    -- Locked and not testing: clear the sample text first. The updates below put back
+    -- only what's real, so no sample stays on screen even if one of them fails.
+    if not unlocked and not testMode then
+        status.blink:Stop()
+        status.text:SetText("")
+        status:Hide()
+        swing:Hide()
+        splash.blink:Stop()
+        for _, r in ipairs(alertRows) do r:Hide() end
+        splash:Hide()
+    end
     LayoutPanel()
     for _, b in ipairs(cdIcons) do b:EnableMouse(unlocked) end
     local sl = db.look.status
@@ -1012,15 +1626,102 @@ local function ApplyLayout()
     UpdateSwing()
     UpdateCooldowns()
     UpdateAlerts()
-    UpdateBuffs()
+    if ns.ProcsRefresh then ns.ProcsRefresh() end
 end
 
 ns.ApplyLayout = function() if loggedIn then ApplyLayout() end end
+
+-- Default layout (Reset positions, and a new profile's first login): one width for the swing timer, cooldown icons, totem bar and Maelstrom
+-- bar, stacked under each other (no gaps between icons):
+--     proc icons / lightning (top)
+--     swing timer
+--     cooldowns
+--     totem bar
+--     Maelstrom bar (bottom)      arcs: "(" and ")" on both sides of the column
+-- The column stays centered where the swing timer is. Spots are in UIParent units.
+local LINE_W = 260
+local function LineUp()
+    if InCombatLockdown() or not loggedIn then return end
+    local W = LINE_W
+    local GAPY = 4
+    local function S(k) local l = db.look[k] return db.scale * (l and l.scale or 1) end
+    local function Spot(key, x, y) db[key] = { "CENTER", "BOTTOMLEFT", x, y } end
+
+    -- sizes
+    local sSw, sCd, sTb, sMw = S("swing"), S("cds"), S("totembar"), S("mw")
+    db.swingWidth = W / sSw
+    local n = math.max(1, #db.spells)
+    local gap = db.cdGap or 1
+    db.cdIconSize = math.min(80, math.max(20, (W / sCd - gap * (n - 1)) / n))
+    local m = ns.TotemBarCount and ns.TotemBarCount() or 5
+    if db.tbOrient ~= "vertical" then
+        db.tbSize = math.min(64, math.max(16, (W / sTb - 2 * (m - 1)) / m))
+    end
+    db.mwWidth = W / sMw
+    ApplyLayout()
+    if ns.TotemBarRefresh then ns.TotemBarRefresh() end
+    if ns.MaelstromRefresh then pcall(ns.MaelstromRefresh) end
+
+    -- the column's center: where the swing timer is now
+    local s = swing:GetScale()
+    local cx, cy = swing:GetCenter()
+    if not cx then cx, cy = UIParent:GetWidth() / 2, UIParent:GetHeight() / 2 - 176 end
+    cx, cy = cx * s, cy * s
+    local swH = swing:GetHeight() * sSw
+    local cdH = (db.cdIconSize + (db.cdLabels and 26 or 4)) * sCd
+    local tbF = _G.EnhanceChamyPackTotemBar
+    local tbH = (tbF and tbF:GetHeight() or db.tbSize + 10) * sTb
+    local mwH = (db.mwHeight or 16) * sMw
+
+    local top = cy + swH / 2
+    local y = cy - swH / 2 - GAPY
+    Spot("swingPoint", cx, cy)
+    Spot("cdPoint", cx, y - cdH / 2)              y = y - cdH - GAPY
+    Spot("tbPoint", cx, y - tbH / 2)              y = y - tbH - GAPY
+    local bottom = y + GAPY
+
+    -- Maelstrom: every look has its own spot; all of them are set here.
+    --   Bar: under the totem bar. Lightning: above the column (W x W/2).
+    --   Vertical bar: right of the column, as tall as it. Arcs: both sides.
+    local above = top + GAPY
+    Spot("mwPoint", cx, y - mwH / 2)
+    Spot("mwArtPoint", cx, above + W / 4)
+    if db.mwLook == "lightning" then above = above + W / 2 + GAPY end
+    local prH = (db.procSize or 56) * S("procs")
+    Spot("procPoint", cx, above + prH / 2)
+
+    local colH = top - bottom
+    local mid = top - colH / 2
+    Spot("mwVPoint", cx + W / 2 + 6 + mwH / 2, mid)
+    db.mwVLength = math.max(60, colH / sMw)   -- the vertical bar: as tall as the column
+
+    db.mwArcHeight = math.min(400, math.max(60, colH / sMw))
+    local depth = db.mwArcHeight * (1 - math.cos(math.rad(50))) / (2 * math.sin(math.rad(50)))
+    local arcW = (depth + (db.mwArcThick or 10) + 4) * sMw
+    Spot("mwArcLPoint", cx - W / 2 - 6 - arcW / 2, mid)
+    Spot("mwArcRPoint", cx + W / 2 + 6 + arcW / 2, mid)
+
+    if ns.MaelstromRefresh then pcall(ns.MaelstromRefresh) end
+    ApplyLayout()
+    if ns.TotemBarRefresh then ns.TotemBarRefresh() end
+end
+ns.LineUp = LineUp
 ns.ResetPositions = ResetPositions
 ns.AddSpell = function(spell) AddSpell(spell) end
 ns.RemoveSpell = function(i) RemoveSpell(i) end
+ns.MoveSpell = function(from, to) MoveSpell(from, to) end
+-- Settings > Cooldowns > a skill's "Test alert": that skill's ready alert
+ns.TestReadyAlert = function(id)
+    for _, b in ipairs(cdIcons) do
+        if b.index and b.entry and (not id or b.spellID == id) then
+            ReadyAlert(b, true)
+            if b.entry.text then ns.Flash(string.upper(b.name) .. " READY", 2) end
+            return
+        end
+    end
+    Print("track a skill first.")
+end
 ns.SpellInfo = SpellInfo
-ns.ShowSplash = function(...) ShowSplash(...) end
 ns.SetTestMode = function(on)
     testMode = on and true or false
     ns.testMode = testMode
@@ -1033,6 +1734,10 @@ panel.lock:SetScript("OnClick", function()
     ApplyLayout()
 end)
 panel.stop:SetScript("OnClick", function() ns.SetTestMode(false) end)
+panel.grid:SetScript("OnClick", function()
+    db.grid = not db.grid
+    ApplyLayout()
+end)
 panel.settings:SetScript("OnClick", function() if ns.OpenOptions then ns.OpenOptions(true) end end)
 panel.reset:SetScript("OnClick", function()
     ResetPositions()
@@ -1050,11 +1755,14 @@ local events = CreateFrame("Frame")
 for _, e in ipairs({
     "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTER_COMBAT", "PLAYER_LEAVE_COMBAT",
     "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED",
-    "UI_ERROR_MESSAGE", "UNIT_AURA", "ACTIONBAR_SLOT_CHANGED", "UNIT_INVENTORY_CHANGED",
+    "UI_ERROR_MESSAGE", "ACTIONBAR_SLOT_CHANGED",
 }) do
     events:RegisterEvent(e)
 end
-if CombatLogGetCurrentEventInfo then
+-- Swings: the game's own PLAYER_SWING event (WoW: Forever), else the combat log
+pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player")
+local hasSwingEvent = pcall(events.RegisterEvent, events, "PLAYER_SWING")
+if not hasSwingEvent and CombatLogGetCurrentEventInfo then
     pcall(events.RegisterEvent, events, "COMBAT_LOG_EVENT_UNFILTERED")
 end
 
@@ -1075,10 +1783,18 @@ events:SetScript("OnEvent", function(self, event, ...)
         CopyDefaults(DEFAULTS, EnhanceChamyPackDB)
         db = EnhanceChamyPackDB
         ns.db = db
+        -- One-time updates to settings saved by older versions
+        if not db.schema then
+            -- the Buff bar was removed (totems live in the totem tracker)
+            db.buffPoint, db.buffMode, db.watch = nil, nil, nil
+            if db.look then db.look.buffs = nil end
+            -- other Shamans' totems: new default size (only if never changed)
+            if db.totemOther == 36 then db.totemOther = 44 end
+            db.schema = 2
+        end
         MakeMovable(status, "statusPoint", "Attack warning", "status")
         MakeMovable(swing, "swingPoint", "Swing timer", "swing")
         MakeMovable(cds, "cdPoint", "Cooldowns", "cds")
-        MakeMovable(buffs, "buffPoint", "Buffs", "buffs")
         MakeMovable(splash, "splashPoint", "Alert text", "alert")
         self:UnregisterEvent("ADDON_LOADED")
         return
@@ -1114,6 +1830,20 @@ events:SetScript("OnEvent", function(self, event, ...)
             wrongWayUntil = GetTime() + 1.5
         end
 
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        local _, _, spellID = ...
+        pcall(SkillCast, spellID)
+
+    elseif event == "PLAYER_SWING" then
+        -- duration = time to the next swing; swingType 0 = main hand (1 off hand, 2 ranged)
+        local duration, swingType = ...
+        if ns.IsSecret(duration) or ns.IsSecret(swingType) then return end
+        local main = (Enum and Enum.PlayerSwingType and Enum.PlayerSwingType.MainHand) or 0
+        if swingType ~= main or type(duration) ~= "number" or duration <= 0 or duration ~= duration or duration == math.huge then return end
+        tooFarUntil, wrongWayUntil = 0, 0
+        lastSwing = GetTime()
+        swingSpeed = duration
+
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
         local info = { CombatLogGetCurrentEventInfo() }
         local subEvent, sourceGUID = info[2], info[4]
@@ -1132,10 +1862,6 @@ events:SetScript("OnEvent", function(self, event, ...)
             swingSpeed = UnitAttackSpeed("player") or 0
         end
 
-    elseif event == "UNIT_AURA" or event == "UNIT_INVENTORY_CHANGED" then
-        if ... == "player" and loggedIn then UpdateBuffs() end
-        return
-
     elseif event == "ACTIONBAR_SLOT_CHANGED" then
         FindAttackSlot()
     end
@@ -1143,21 +1869,16 @@ events:SetScript("OnEvent", function(self, event, ...)
     if loggedIn then UpdateStatus() end
 end)
 
-local tFast, tBuff = 0, 0
+local tFast = 0
 events:SetScript("OnUpdate", function(_, elapsed)
     if not loggedIn then return end
     tFast = tFast + elapsed
-    tBuff = tBuff + elapsed
     if tFast > 0.05 then
         tFast = 0
         pcall(UpdateStatus)
         pcall(UpdateSwing)
         pcall(UpdateCooldowns)
         pcall(UpdateAlerts)
-    end
-    if tBuff > 0.5 then
-        tBuff = 0
-        if not pcall(UpdateBuffs) then pcall(UpdateBuffsSecret) end
     end
 end)
 
@@ -1234,11 +1955,17 @@ SlashCmdList.ENHANCECHAMYPACK = function(input)
     elseif cmd == "cd" then
         CooldownCommand(rest)
         return
+    elseif cmd == "procs" and rest == "debug" then
+        if ns.ProcRescan then ns.ProcRescan() end
+        if ns.ProcDebug then ns.ProcDebug() end
     elseif cmd == "maelstrom" or cmd == "mw" then
         if ns.MaelstromCommand then ns.MaelstromCommand(rest) end
         return
     elseif cmd == "totem" then
         if ns.TotemCommand then ns.TotemCommand(rest) end
+        return
+    elseif cmd == "stats" then
+        Print("fight stats are now their own addon, Enhance Chamy Stats: type /ecs.")
         return
     elseif cmd == "unlock" or cmd == "move" then
         db.locked = false
@@ -1265,8 +1992,11 @@ SlashCmdList.ENHANCECHAMYPACK = function(input)
         db.swingBar = not db.swingBar
         Print("swing timer " .. (db.swingBar and "ON" or "OFF"))
     elseif cmd == "splash" then
-        db.splash = not db.splash
-        Print("blinking READY alerts for skills " .. (db.splash and "ON" or "OFF"))
+        -- blinking READY text for every tracked skill (each skill: Settings > Cooldowns)
+        local any = false
+        for _, e in ipairs(db.spells) do if SkillAlert(e).text then any = true end end
+        for _, e in ipairs(db.spells) do e.text = not any end
+        Print("blinking READY text for every tracked skill " .. (any and "OFF" or "ON"))
     elseif cmd == "warnsound" and rest ~= "" then
         rest = rest:lower()
         if rest ~= "none" and not SOUNDS[rest] and not tonumber(rest) then
@@ -1276,15 +2006,6 @@ SlashCmdList.ENHANCECHAMYPACK = function(input)
         db.warnSound = rest
         Print("NOT ATTACKING / TOO FAR sound: " .. rest)
         PlayAlert(rest)
-    elseif cmd == "buffs" and (rest == "all" or rest == "totems" or rest == "off") then
-        db.buffMode = rest
-        Print("buff bar: " .. rest)
-    elseif cmd == "watch" and rest ~= "" then
-        db.watch[rest] = true
-        Print("now highlighting buff: " .. rest)
-    elseif cmd == "unwatch" and rest ~= "" then
-        db.watch[rest] = nil
-        Print("stopped highlighting buff: " .. rest)
     elseif cmd == "scale" and tonumber(rest) then
         db.scale = math.min(3, math.max(0.5, tonumber(rest)))
         Print("scale set to " .. db.scale)
@@ -1300,11 +2021,10 @@ SlashCmdList.ENHANCECHAMYPACK = function(input)
         print("  /ecp resetpos  - put all frames back where they started")
         print("  /ecp test  - preview everything")
         print("  /ecp cd  - cooldown tracker options (add spells, sounds, 'soon' timer)")
-        print("  /ecp totem  - totem tracker options (which totems, icon sizes)")
+        print("  /ecp totem  - Track Totems and totem bar options")
         print("  /ecp maelstrom  - Maelstrom Weapon bar options")
         print("  /ecp warnsound <" .. SoundList() .. ">  - sound for NOT ATTACKING / TOO FAR")
         print("  /ecp toggle | ooc | swing | timer | splash")
-        print("  /ecp buffs all | totems | off    /ecp watch <buff>   /ecp unwatch <buff>")
         print("  /ecp scale <0.5-3>    /ecp reset")
         return
     end

@@ -1,24 +1,34 @@
--- Enhance Chamy Pack: Totem tracker
--- Shows an icon for each totem you care about (Windfury, Grace of Air, Strength of Earth...).
---  * You have the totem's buff  -> icon lit up, with a clock sweep + time left on the totem
---  * You DON'T have the buff    -> icon greyed out; in combat a red light runs around the border
---  * Your own totems are shown bigger; other Shamans in your group are shown smaller with their name
+-- Enhance Chamy Pack: Track Totems (the totem tracker)
+-- Shows an icon for each totem you care about (Windfury, Grace of Air, Strength of Earth...),
+-- yours and other Shamans'. This replaces the old Buff bar.
+--  * You have the totem's buff  -> icon lit up
+--  * You DON'T have the buff    -> icon greyed out (out of range); in combat a red light
+--                                  runs around the border
+--  * Only your own totems show the clock sweep and time left
+--  * Your own totems are shown bigger; other Shamans' totems are slightly smaller, in a
+--    row underneath, and only the ones you don't have down yourself
+--  * Totems that give no buff (Searing, Magma, Tremor...) always stay in color
+--  * Tremor Totem shows each pulse (ring + bar counting to the next pulse)
 -- Slash: /ecp totem
 
 local ADDON_NAME, ns = ...
 
 local D = ns.DEFAULTS
-D.totemPoint  = { "CENTER", "CENTER", -200, 60 }
+D.totemPoint  = { "CENTER", "CENTER", -337, 8 }
 D.totemBar    = true
 D.totemWatch  = { ["Windfury"] = true, ["Grace of Air"] = true, ["Strength of Earth"] = true, ["Mana Spring"] = true }
 D.totemAll    = false     -- true = show every totem, not just the watch list
 D.totemOthers = true      -- show other Shamans' totems
 D.totemMineAll = true     -- always show ALL of your own totems (e.g. Searing), watch list or not
 D.totemRaid   = false     -- false = only your party (totems only buff your party)
-D.totemMine   = 56        -- icon size for your totems
-D.totemOther  = 36        -- icon size for other Shamans' totems
+D.totemMine   = 30        -- icon size for your totems
+D.totemOther  = 16        -- icon size for other Shamans' totems (smaller than yours)
 D.totemFromBuffs = true   -- also show watched totems you're getting the buff from (any Shaman)
 D.totemAnts   = "combat"  -- red running border: "combat", "always" or "off"
+D.totemBuffSeen = {}      -- totems we've seen give you a buff (others never go grey)
+D.tremorPulse = true      -- show Tremor Totem's pulses
+D.tremorInterval = 4      -- seconds between Tremor pulses
+D.tremorSound = "none"    -- sound on each Tremor pulse
 
 -- Element for each totem, so a new totem replaces that Shaman's old one of the same element
 local ELEMENT = {
@@ -40,6 +50,19 @@ local DURATION = {
 local BUFF_NAME = {
     ["Grounding"] = "Grounding Totem Effect",
 }
+-- Totems known to put a buff on you. Out of range = no buff = grey. Totems without a buff
+-- (Searing, Magma, Tremor, Earthbind...) can't be range-checked, so they always stay in
+-- color, unless we've seen them give a buff once (saved in db.totemBuffSeen).
+local HAS_BUFF = {
+    ["Windfury"] = true, ["Grace of Air"] = true, ["Strength of Earth"] = true, ["Stoneskin"] = true,
+    ["Mana Spring"] = true, ["Tranquil Air"] = true, ["Windwall"] = true, ["Grounding"] = true,
+    ["Nature Resistance"] = true, ["Fire Resistance"] = true, ["Frost Resistance"] = true,
+    ["Wrath of Air"] = true, ["Totem of Wrath"] = true, ["Flametongue"] = true,
+}
+local function GivesBuff(key)
+    return HAS_BUFF[key] or (ns.db.totemBuffSeen and ns.db.totemBuffSeen[key]) or false
+end
+
 local ELEMENT_COLOR = { { 1, 0.4, 0.1 }, { 0.6, 0.9, 0.3 }, { 0.3, 0.65, 1 }, { 0.85, 0.85, 1 } }
 
 local function TotemKey(name)
@@ -101,6 +124,7 @@ local function ScanWeapons()
 end
 
 local aurasSecret = false
+local aurasDirty, aurasScannedAt = true, 0
 
 local function ScanAurasUnsafe()
     wipe(auraNames)
@@ -151,13 +175,25 @@ local function BuffDef(key)
 end
 
 -- returns aura, found (aura may be hidden/"secret" in combat; test "found" only)
-local function FindTotemAura(key)
+-- Answers are kept for a moment: the tracker redraws ~30 times a second and asking the
+-- game (and the Cooldown Manager) for every watched totem each time slowed it down.
+local auraCache = {}   -- [key] = { at, aura, found }
+local AURA_CACHE = 0.2
+local function FindTotemAuraNow(key)
     if ns.FindBuff then
         local ok, a, found = pcall(ns.FindBuff, BuffDef(key))
         if ok and found then return a, true end
     end
     if weaponText ~= "" and weaponText:find(key:lower() .. " totem", 1, true) then return nil, true end
     return nil, false
+end
+local function FindTotemAura(key)
+    local now = GetTime()
+    local c = auraCache[key]
+    if c and now - c.at < AURA_CACHE then return c.aura, c.found end
+    local a, found = FindTotemAuraNow(key)
+    auraCache[key] = { at = now, aura = a, found = found }
+    return a, found
 end
 
 local function HasTotemBuff(key)
@@ -182,6 +218,8 @@ end
 ---------------------------------------------------------------------------
 local others = {}   -- [totemGUID] = { owner, key, element, start, duration, icon }
 local playerGUID
+local myTotemGUID = {}  -- [key] = GUID of my totem (from the combat log)
+local pulseAt = {}      -- [totemGUID] = last time we SAW it pulse (combat log)
 
 local function AddOtherTotem(guid, ownerGUID, ownerName, totemName, spellID)
     local key = TotemKey(totemName)
@@ -192,6 +230,7 @@ local function AddOtherTotem(guid, ownerGUID, ownerName, totemName, spellID)
         end
     end
     others[guid] = {
+        guid = guid,
         ownerGUID = ownerGUID,
         owner = (ownerName or "?"):match("^[^-]+"),
         key = key,
@@ -202,7 +241,25 @@ local function AddOtherTotem(guid, ownerGUID, ownerName, totemName, spellID)
     }
 end
 
+-- Your own totems, from your casts (always readable). In combat the game can hide the
+-- totem slots from addons; then these keep your totems on the bar right away.
+local cast = {}   -- [element slot 1-4] = { key, start, duration, icon }
+local function OnTotemCast(spellID)
+    if not spellID or ns.IsSecret(spellID) then return end
+    local name
+    if C_Spell and C_Spell.GetSpellName then name = C_Spell.GetSpellName(spellID)
+    elseif GetSpellInfo then name = GetSpellInfo(spellID) end
+    if not name or ns.IsSecret(name) then return end
+    if name == "Totemic Recall" or name == "Totemic Call" then wipe(cast) return end
+    if not name:find("Totem") then return end
+    local key = TotemKey(name)
+    local element = ELEMENT[key]
+    if not element then return end
+    cast[element] = { key = key, start = GetTime(), duration = DURATION[key] or 120, icon = SpellIcon(spellID) }
+end
+
 local events = CreateFrame("Frame")
+pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("UNIT_AURA")
 events:RegisterEvent("UNIT_INVENTORY_CHANGED")
@@ -213,13 +270,17 @@ end
 
 local AFF_PARTY, AFF_RAID = 0x2, 0x4
 
-events:SetScript("OnEvent", function(_, event, unit)
-    if event == "PLAYER_LOGIN" then
+events:SetScript("OnEvent", function(_, event, unit, ...)
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        local _, spellID = ...
+        pcall(OnTotemCast, spellID)
+        return
+    elseif event == "PLAYER_LOGIN" then
         playerGUID = UnitGUID("player")
         ScanAuras()
         pcall(ScanWeapons)
     elseif event == "UNIT_AURA" then
-        if unit == "player" then ScanAuras() end
+        if unit == "player" then aurasDirty = true end   -- (buff events come constantly in combat: no rescan here)
     elseif event == "UNIT_INVENTORY_CHANGED" then
         if unit == "player" then pcall(ScanWeapons) end
     elseif event == "GROUP_ROSTER_UPDATE" then
@@ -227,7 +288,11 @@ events:SetScript("OnEvent", function(_, event, unit)
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
         local _, sub, _, srcGUID, srcName, srcFlags, _, destGUID, destName, _, _, spellID = CombatLogGetCurrentEventInfo()
         if sub == "SPELL_SUMMON" then
-            if srcGUID == playerGUID or not destName or not destName:find("Totem") then return end
+            if not destName or not destName:find("Totem") then return end
+            if srcGUID == playerGUID then
+                myTotemGUID[TotemKey(destName)] = destGUID
+                return
+            end
             local db = ns.db
             if not db then return end
             local inParty = bit.band(srcFlags or 0, AFF_PARTY) ~= 0
@@ -237,6 +302,10 @@ events:SetScript("OnEvent", function(_, event, unit)
             end
         elseif sub == "UNIT_DIED" or sub == "UNIT_DESTROYED" or sub == "SPELL_INSTAKILL" then
             others[destGUID] = nil
+            pulseAt[destGUID] = nil
+        elseif (sub == "SPELL_CAST_SUCCESS" or sub == "SPELL_DISPEL") and srcName and srcName:find("Tremor") then
+            local now = GetTime()
+            if not pulseAt[srcGUID] or now - pulseAt[srcGUID] > 0.5 then pulseAt[srcGUID] = now end
         end
     end
 end)
@@ -247,10 +316,10 @@ end)
 local bar = CreateFrame("Frame", "EnhanceChamyPackTotemFrame", UIParent)
 bar:SetSize(200, 60)
 bar:SetFrameStrata("MEDIUM")
-ns.MakeMovable(bar, "totemPoint", "Totems", "totems")
+ns.MakeMovable(bar, "totemPoint", "Track Totems", "totems")
 bar.title = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 bar.title:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 6)
-bar.title:SetText("TOTEMS")
+bar.title:SetText("TRACK TOTEMS")
 bar.title:SetTextColor(0.73, 0.83, 0.84)
 
 local ANTS = 10
@@ -280,6 +349,24 @@ local function GetIcon(i)
     b.timer:SetPoint("CENTER")
     b.owner = top:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     b.owner:SetPoint("TOP", b, "BOTTOM", 0, -3)
+
+    -- Tremor pulse: a ring that bursts outward, and a thin bar counting to the next pulse
+    b.ring = top:CreateTexture(nil, "OVERLAY")
+    b.ring:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    b.ring:SetBlendMode("ADD")
+    b.ring:SetPoint("CENTER")
+    b.ring:Hide()
+    b.pulseBar = CreateFrame("StatusBar", nil, top)
+    b.pulseBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+    b.pulseBar:SetStatusBarColor(0.6, 0.9, 0.3)
+    b.pulseBar:SetMinMaxValues(0, 1)
+    b.pulseBar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 0)
+    b.pulseBar:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 0, 0)
+    b.pulseBar:SetHeight(4)
+    b.pulseBar.bg = b.pulseBar:CreateTexture(nil, "BACKGROUND")
+    b.pulseBar.bg:SetAllPoints()
+    b.pulseBar.bg:SetColorTexture(0, 0, 0, 0.6)
+    b.pulseBar:Hide()
 
     -- red "running" light around the border
     b.ants = {}
@@ -320,6 +407,46 @@ local function DrawAnts(b, size, now, show)
     end
 end
 
+-- Tremor Totem pulses every few seconds. We count from when it was dropped, or from the
+-- last pulse the combat log showed us (if the game gives addons the combat log).
+local RING_TIME = 0.45
+local function DrawPulse(b, t, size, now)
+    local db = ns.db
+    local interval = db.tremorInterval or 4
+    if not (db.tremorPulse and t.key == "Tremor" and t.start and t.start > 0 and interval > 0) then
+        b.ring:Hide()
+        b.pulseBar:Hide()
+        b.pulseKey = nil
+        return
+    end
+    local guid = t.mine and myTotemGUID.Tremor or t.guid
+    local base = t.start
+    local seen = guid and pulseAt[guid]
+    if seen and seen >= t.start then base = seen end
+    local since = (now - base) % interval
+    local index = math.floor((now - base) / interval)
+
+    b.pulseBar:SetValue(since / interval)
+    b.pulseBar:Show()
+
+    if since < RING_TIME then
+        local f = since / RING_TIME
+        local s = size * (1.25 + f * 0.9)
+        b.ring:SetSize(s, s)
+        b.ring:SetAlpha(1 - f)
+        b.ring:Show()
+    else
+        b.ring:Hide()
+    end
+
+    -- sound once per pulse (only your own Tremor, and not on the very first frame)
+    local key = tostring(base) .. ":" .. index
+    if b.pulseKey and b.pulseKey ~= key and t.mine and not t.test then
+        ns.PlaySetting(db, "tremorSound")
+    end
+    b.pulseKey = key
+end
+
 ---------------------------------------------------------------------------
 -- Test totems (/ecp test)
 ---------------------------------------------------------------------------
@@ -331,6 +458,10 @@ local function TestTotems(list, now)
         icon = "Interface\\Icons\\Spell_Nature_Windfury", test = true, testIn = true }
     list[#list + 1] = { mine = true, owner = you, key = "Strength of Earth", element = 2, start = testStart, duration = 120,
         icon = "Interface\\Icons\\Spell_Nature_EarthBindTotem", test = true, testIn = false, testCombat = true }
+    list[#list + 1] = { mine = true, owner = you, key = "Tremor", element = 2, start = testStart, duration = 120,
+        icon = "Interface\\Icons\\Spell_Nature_TremorTotem", test = true, testIn = true }
+    list[#list + 1] = { owner = "Thrall", key = "Windfury", element = 4, start = testStart, duration = 120,
+        icon = "Interface\\Icons\\Spell_Nature_Windfury", test = true, testIn = true }   -- hidden: you have it
     list[#list + 1] = { owner = "Thrall", key = "Mana Spring", element = 3, start = testStart, duration = 60,
         icon = "Interface\\Icons\\Spell_Nature_ManaRegenTotem", test = true, testIn = true }
 end
@@ -340,18 +471,32 @@ end
 ---------------------------------------------------------------------------
 local list = {}
 
+-- Display order: Earth > Fire > Water > Air (element numbers are 1 Fire, 2 Earth, 3 Water, 4 Air)
+local ELEMENT_ORDER = { [2] = 1, [1] = 2, [3] = 3, [4] = 4 }
+
 local function SortTotems(a, b)
     if (a.mine and true or false) ~= (b.mine and true or false) then return a.mine and true or false end
-    if a.element ~= b.element then return a.element < b.element end
+    local oa, ob = ELEMENT_ORDER[a.element] or 9, ELEMENT_ORDER[b.element] or 9
+    if oa ~= ob then return oa < ob end
     return (a.owner or "") < (b.owner or "")
 end
 
 local buffSeen, iconCache = {}, {}
+-- Another Shaman's totem you've stopped getting the buff from stays on the bar, greyed
+-- out, for this long. Without the combat log we can't tell "you walked out of range"
+-- from "the totem is gone", so it disappears after a while.
+local OUT_OF_RANGE_HOLD = 60
+
+local DrawTotem   -- below
 
 local function Update()
     local db = ns.db
     if not db.totemBar or not ns.Allowed("totems") then bar:Hide() return end
     local now = GetTime()
+    if aurasDirty and now - aurasScannedAt >= 0.1 then
+        aurasDirty, aurasScannedAt = false, now
+        ScanAuras()
+    end
     wipe(list)
 
     if ns.testMode then
@@ -360,13 +505,24 @@ local function Update()
         testStart = nil
         local you = UnitName("player")
         for slot = 1, 4 do
-            local have, name, start, duration, icon = GetTotemInfo(slot)
-            if have and name and name ~= "" and start and start > 0 then
-                local key = TotemKey(name)
-                if db.totemMineAll or IsWatched(key) then
-                    list[#list + 1] = { mine = true, owner = you, key = key, element = slot,
-                        start = start, duration = duration, icon = icon }
+            local ok, have, name, start, duration, icon = pcall(GetTotemInfo, slot)
+            local hidden = not ok or ns.IsSecret(have) or ns.IsSecret(name) or ns.IsSecret(start) or ns.IsSecret(duration)
+            local t
+            if not hidden then
+                if have and name and name ~= "" and start and start > 0 then
+                    t = { key = TotemKey(name), start = start, duration = duration, icon = icon }
+                    cast[slot] = t
+                else
+                    cast[slot] = nil   -- the game says this slot is empty
                 end
+            else
+                -- the game hides the slot right now (combat): use your last cast
+                t = cast[slot]
+                if t and now > t.start + t.duration then cast[slot], t = nil, nil end
+            end
+            if t and (db.totemMineAll or IsWatched(t.key)) then
+                list[#list + 1] = { mine = true, owner = you, key = t.key, element = slot,
+                    start = t.start, duration = t.duration, icon = t.icon }
             end
         end
         if db.totemOthers then
@@ -396,8 +552,8 @@ local function Update()
                         end
                         list[#list + 1] = { buff = true, owner = "", key = key, element = ELEMENT[key] or 5,
                             icon = icon, inRange = true }
-                    elseif buffSeen[key] and now - buffSeen[key] < 15 then
-                        -- just lost it: gray it out (unless the game is hiding buffs right now)
+                    elseif buffSeen[key] and now - buffSeen[key] < OUT_OF_RANGE_HOLD then
+                        -- lost it (out of range): gray it out (unless the game is hiding buffs right now)
                         list[#list + 1] = { buff = true, owner = "", key = key, element = ELEMENT[key] or 5,
                             icon = iconCache[key], inRange = restricted and true or false }
                     end
@@ -407,23 +563,65 @@ local function Update()
     end
     table.sort(list, SortTotems)
 
-    local inCombat = UnitAffectingCombat("player")
-    local x, height = 0, 0
-    for i, t in ipairs(list) do
-        local b = GetIcon(i)
-        local size = t.mine and db.totemMine or db.totemOther
-        b:SetSize(size, size)
-        b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", bar, "TOPLEFT", x, 0)
-        x = x + size + 10
-        height = math.max(height, size + (t.mine and 0 or 14))
+    -- Two rows: your totems on top, other Shamans' underneath (same Earth > Fire > Water
+    -- > Air order). Another Shaman's totem is skipped if you have the same one down, and
+    -- each of their totems is shown once (a named one from the combat log beats a buff-only one).
+    local mineRow, otherRow, have = {}, {}, {}
+    for _, t in ipairs(list) do
+        if t.mine then
+            mineRow[#mineRow + 1] = t
+            have[t.key] = true
+        end
+    end
+    for pass = 1, 2 do
+        for _, t in ipairs(list) do
+            local fromBuff = t.buff and true or false
+            if not t.mine and fromBuff == (pass == 2) and not have[t.key] then
+                have[t.key] = true
+                otherRow[#otherRow + 1] = t
+            end
+        end
+    end
+    table.sort(otherRow, SortTotems)
 
+    local inCombat = UnitAffectingCombat("player")
+    local n, y, width = 0, 0, 0
+    for _, row in ipairs({ mineRow, otherRow }) do
+        if #row > 0 then
+            local x, rowHeight = 0, 0
+            for _, t in ipairs(row) do
+                n = n + 1
+                local b = GetIcon(n)
+                local size = t.mine and db.totemMine or db.totemOther
+                b:SetSize(size, size)
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", bar, "TOPLEFT", x, -y)
+                x = x + size + 10
+                rowHeight = math.max(rowHeight, size + (t.mine and 0 or 14))
+                DrawTotem(b, t, size, now, inCombat)
+            end
+            width = math.max(width, x - 10)
+            y = y + rowHeight + 8
+        end
+    end
+    for i = n + 1, #icons do icons[i]:Hide() end
+
+    bar:SetSize(math.max(120, width), math.max(40, y - 8))
+    bar:SetShown(n > 0 or not db.locked)
+    bar.title:SetShown(db.locked and n > 0)
+end
+
+-- One totem icon: picture, timer (yours only), in range / out of range look, Tremor pulse
+DrawTotem = function(b, t, size, now, inCombat)
+        local db = ns.db
         b.icon:SetTexture(t.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
         b.timer:SetFont(STANDARD_TEXT_FONT, math.floor(size * 0.38), "OUTLINE")
         b.owner:SetText(t.mine and "" or t.owner)
 
-        local remaining = t.buff and 0 or math.max(0, t.start + t.duration - now)
-        if t.buff then
+        -- Timer and clock sweep only on your own totems
+        local timed = t.mine and not t.buff
+        local remaining = timed and math.max(0, t.start + t.duration - now) or 0
+        if not timed then
             b.timer:SetText("")
         elseif remaining >= 60 then
             b.timer:SetText(string.format("%d:%02d", math.floor(remaining / 60), math.floor(remaining % 60)))
@@ -431,7 +629,7 @@ local function Update()
             b.timer:SetText(string.format("%d", math.ceil(remaining)))
         end
         if remaining <= 10 then b.timer:SetTextColor(1, 0.3, 0.3) else b.timer:SetTextColor(1, 1, 1) end
-        if t.buff then
+        if not timed then
             if b.cdStart ~= 0 then b.cooldown:SetCooldown(0, 0) b.cdStart, b.cdDur = 0, 0 end
         elseif b.cdStart ~= t.start or b.cdDur ~= t.duration then
             b.cooldown:SetCooldown(t.start, t.duration)
@@ -445,10 +643,13 @@ local function Update()
             inRange = t.inRange
         else
             inRange = HasTotemBuff(t.key)
+            if inRange and not HAS_BUFF[t.key] and db.totemBuffSeen then db.totemBuffSeen[t.key] = true end
             -- In combat Forever can hide buffs from addons. If we can't see the buff,
             -- keep the last answer we had (or assume "in range") instead of a false alarm.
             local restricted = aurasSecret or (ns.AurasRestricted and ns.AurasRestricted())
-            if restricted and not inRange then
+            if not GivesBuff(t.key) then
+                inRange = true   -- no buff to check range with (Searing, Tremor...): keep it in color
+            elseif restricted and not inRange then
                 local known = lastKnown[t.key]
                 if known == nil then known = true end
                 inRange = known
@@ -475,13 +676,8 @@ local function Update()
             end
             DrawAnts(b, size, now, ants)
         end
+        DrawPulse(b, t, size, now)
         b:Show()
-    end
-    for i = #list + 1, #icons do icons[i]:Hide() end
-
-    bar:SetSize(math.max(120, x - 10), math.max(40, height))
-    bar:SetShown(#list > 0 or not db.locked)
-    bar.title:SetShown(db.locked and #list > 0)
 end
 
 local tick = 0
@@ -540,11 +736,26 @@ function ns.TotemCommand(rest)
     elseif sub == "mineall" then
         db.totemMineAll = not db.totemMineAll
         ns.Print(db.totemMineAll and "showing all of your own totems" or "your own totems follow the watch list too")
+    elseif sub == "tremor" then
+        local n = tonumber(arg)
+        if n then
+            db.tremorInterval = math.min(10, math.max(1, n))
+            ns.Print("Tremor Totem pulses every " .. db.tremorInterval .. " s")
+        else
+            db.tremorPulse = not db.tremorPulse
+            ns.Print("Tremor pulse display " .. (db.tremorPulse and "ON" or "OFF"))
+        end
+    elseif sub == "calls" then
+        if ns.TotemCallSetup then ns.TotemCallSetup() end
+        return
+    elseif sub == "debug" then
+        if ns.TotemBarDebug then ns.TotemBarDebug() end
+        return
     elseif sub == "bar" then
         db.totemBar = not db.totemBar
-        ns.Print("totem tracker " .. (db.totemBar and "ON" or "OFF"))
+        ns.Print("Track Totems " .. (db.totemBar and "ON" or "OFF"))
     else
-        ns.Print("totem tracker commands:")
+        ns.Print("Track Totems commands:")
         print("  /ecp totem add <totem>  /ecp totem remove <totem>  /ecp totem list")
         print("     e.g. /ecp totem add Mana Spring")
         print("  /ecp totem all  - show every totem, not just watched ones")
@@ -553,7 +764,10 @@ function ns.TotemCommand(rest)
         print("  /ecp totem big <size>  /ecp totem small <size>  - your / their icon size")
         print("  /ecp totem ants combat | always | off  - red running border when you're out of range")
         print("  /ecp totem mineall  - always show all your own totems (on), or only watched ones")
-        print("  /ecp totem bar  - turn the tracker on/off")
+        print("  /ecp totem tremor [seconds]  - Tremor pulse display on/off, or set the pulse time")
+        print("  /ecp totem bar  - turn Track Totems on/off")
+        print("  /ecp totem debug  - why a totem bar click does nothing")
+        print("  /ecp totem calls  - choose the totems Call of the Elements / Ancestors / Spirits drop")
         return
     end
     Update()

@@ -1,5 +1,109 @@
 # Changelog
 
+## Unreleased
+
+- Code cleanup: removed unused code, fixed out-of-date comments and settings notes, merged the two copies of the color picker, and kept party members' gear changes from triggering a proc rescan.
+- Settings > Cooldowns > Layout: new **Opacity** slider for the cooldown icons, under Icon size and Gap. It's the same setting as Display > Cooldown icons > Opacity.
+- Settings > Cooldowns and Procs / On-Use lists: the text next to each Options button now stays inside the list. It has a fixed width and wraps to a second line when needed. The skill-name column is a little narrower (long names end in "..."), and the cooldown summary is shorter: "Sound, Icon, READY text".
+- Maelstrom Lightning: in combat the game now draws the pieces itself, the same way as the arcs, which stay accurate. This replaces the pack's own copy read from the Cooldown Manager (from the Maelstrom Aura addon's method), which could leave pieces lit after the stacks were spent.
+- Big ready icons: each one pops up in the middle. When two or more skills come off cooldown together, the icons slide apart into a centered row (oldest on the left) instead of jumping, and close the gap as each one fades.
+- Every sound setting now has the same three menus in the same order: **Sound | Channel | Loudness**. That covers the attack warning, imbue warning, Tremor pulse, Maelstrom alert, Windfury, every proc and every tracked cooldown. Channel and Loudness used to exist only on cooldowns. Picking any of the three plays the sound.
+- Settings pages follow one order: on/off first, then what shows, then size or layout, then the sound, then a Test button, then notes. Changes:
+  - General: the boxes are rearranged so the sound rows fit, and Swing timer moved to the right column.
+  - Maelstrom: "Hide out of combat" now comes before the READY alert, and "Full-stack sound" is now "Alert sound", because it plays at the Alert at stack count.
+  - A proc's page matches a tracked cooldown's page: a Stop tracking button replaces the "Track this proc" box, and it has "When it procs" and "Sound" headings.
+  - A cooldown's page shows its visuals before its sound.
+  - "Show" menus use the same words everywhere.
+- Track Totems: faster in combat. Your own totems show right away when you drop them, even while the game hides the totem slots (taken from your casts; Totemic Recall clears them). Buff checks are reused for 0.2 s and the buff list is read at most 10 times a second, instead of on every buff event and every redraw.
+- Maelstrom arcs: in combat only the game-drawn segments show (like the lightning), so no segment stays lit after the stacks are spent.
+- Maelstrom: no longer watches spell ID 409946 (the working Maelstrom Aura addon leaves it out too); a saved copy of it is forgotten once. In combat the Cooldown Manager's live buff data is read first (its cached copy lags), and the display updates the moment a buff changes or the Cooldown Manager refreshes its Maelstrom icon, instead of only on the next poll.
+- Fixed: in combat the lower Maelstrom lightning pieces (1-4 stacks) stayed lit for a while after the stacks were spent. Each piece now uses a single game watch, which the game updates right away; the pictures build on each other (at 4 stacks pictures 1-4 show together), in and out of combat.
+- Fixed: in combat the full Maelstrom lightning could stay lit after the buff was gone. The game-drawn pieces also watched the Maelstrom Weapon talent's permanent aura, and the game left them at the last stack count. Out of combat the pack now finds that aura's ID and stops watching it.
+- The big ready icons (above the alert text) can be moved: they have their own "Ready icons" box in Move frames. Size and opacity still follow the Alert text.
+- Fixed: the Proc icons frame couldn't be dragged in Move frames. The invisible game-drawn icons sitting on it caught the mouse; they no longer take mouse clicks.
+- Fixed: the Maelstrom Lightning graphic could stay lit for a few seconds after the stacks were spent. In combat only the game-drawn pieces show now (the pack's own copy was drawn on top from a slower source). Also fixed a buff-by-name check that could count any unreadable buff as Maelstrom.
+- The Procs settings tab is now **Procs / On-Use**. Its list shows procs (talents, then gear) and then your on-use items ("Use:" trinkets such as Blackhand's Breadth), marked "on-use", so their buff can be tracked too. The first section tab is now just "All".
+- Settings > Procs: proc tabs no longer run off the window. Only the tabs that fit show; any other tracked proc opens from its Options button in All, and its page has a "< All" back button.
+- Procs > All procs: Elemental Devastation is always listed for Shamans. New `/ecp procs debug` prints what the game reports about your talents.
+- Cooldown icons: full color when ready (also out of combat; a skill you can't use right now no longer turns grey), grey while on cooldown, in combat too. New Cooldowns > Layout option **Invert icon colors**: grey when ready, color on cooldown.
+- Fixed: the Maelstrom Lightning graphic could stay lit after the stacks were spent. The Maelstrom Weapon talent's own permanent aura (same name, no stacks) was taken for the buff; it's now ignored, and a learned copy of its ID is forgotten. In combat, a hidden Cooldown Manager icon now also counts as "buff gone".
+- Procs > All procs: a talent counts as a proc when its text says "chance to" (or another trigger) and it lasts a while ("for 10 sec", "your next"); plain stat talents like "chance to hit by 3%" stay out.
+- Procs > Maelstrom: the Look tab is now **Graphics**, and it shows only the sizes and colors for the graphic you pick (Horizontal bar, Vertical bar, Lightning, or the arcs).
+- Fixed: the Maelstrom proc icon could stay on screen in combat after the stacks were spent. In combat the game now draws that icon itself, and it goes away with the buff.
+- Procs > All procs now also lists proc talents from your talent tree (e.g. **Elemental Devastation**, Unleashed Rage, Shamanistic Focus), even when the talent isn't in the spellbook or its text doesn't say "when you".
+- Fixed: a tracked skill's ready alert (big icon, sound) didn't fire when it came off cooldown in combat, where the game hides cooldown numbers. The pack now times the cooldown from when you cast the skill.
+- Cooldowns: the Ready alert tab is gone. Each skill's Options page holds its whole ready alert: sound, channel, loudness, big icon (pops up above the alert text, grows and fades away), blinking READY text, tracker icon pop, and a Test alert button. Move left / Move right removed (drag the list to reorder). "Ready soon" warning moved to Layout. `/ecp splash` turns the READY text on/off for every tracked skill.
+
+- **Fight stats moved out** into their own standalone addon, Enhance Chamy Stats (`/ecs`). The Stats tab and `/ecp stats` are gone from this pack. The gear scan the All procs list uses stays here (`Gear.lua`).
+- Move frames: removed the help text under the cooldown icons.
+- Totems > Drop order: a key button to set the Drop all totems key (drops the left-click totems in your order) without opening the game's Keybindings.
+- Drop-all bar: right click drops each element's right-click totem (left click: left-click totems), both in your Drop order. The Drop order tab shows only the elements now.
+- Totems: the Watch list is now part of the Options tab. Removed the explanation text on the Totem bar tab.
+- Totems: new **Drop order** tab. Drag Earth, Fire, Water and Air into the order the drop-all bar (and its key binding) drops them: 1 first, 4 last. Each row shows the totem its element drops.
+- Totems > Watch list: removed the order/explanation text.
+- Settings > General: each category (Attack warnings, Swing timer, Weapon imbue warning, Size, Moving frames) is in its own box.
+- Line up removed as a setting: Reset positions now puts every frame back in the default lined-up layout (one width, stacked), and a new profile starts that way.
+- Cooldowns: each skill picks its own ready alert, Sound + visual, Sound only or Visual only (its Options page); "Default" follows the Ready alert tab.
+- Settings > Cooldowns reorganized: **All skills** lists the skills you track (numbered, drag a row by its grip to reorder) and every other skill with a cooldown in your spellbook, in a scrolling list (mouse wheel or scroll bar); tick to track. **Options** on a tracked skill opens its page (READY alert, sound, place in the row, stop tracking). Ready alert and Layout stay as tabs.
+- Fixed: a skill could show twice in Cooldowns (another rank of a tracked skill). Skills now match by name too, and a skill tracked twice is merged.
+- Maelstrom Vertical bar has its own length (Vertical bar length, default 120); Line up makes it as tall as the column.
+- Maelstrom: "Bar" is now called "Horizontal bar". Line up no longer stretches the Vertical bar to the column's height; both bars are the same size (Length x Thickness).
+- Maelstrom Look menu: Left arc ( and Right arc ) are picked directly (the separate side setting is gone); "Lightning" no longer says "(the game's art)".
+- **Line up** (Settings > General, and Reset positions): the swing timer, cooldown icons, totem bar and Maelstrom bar get one width (Column width, default 260) and stack under each other, centered on the swing timer. Proc icons and the lightning go on top, the Maelstrom bar at the bottom, the arcs on both sides.
+- Maelstrom: each look (Bar, Vertical bar, Lightning, and the arcs) has its own spot and size, kept when you switch looks; move each one in Move frames. Line up sets all of them.
+- Maelstrom: new **Vertical bar** look (fills from the bottom up) and a **Bar color** setting for both bars.
+- Swing timer width is now a setting (set by Line up).
+- Totem bar: no gap before Totemic Recall / Call buttons; the row is even.
+- Settings > Procs reorganized: **All procs** lists every proc you can get (Maelstrom, Windfury, Clearcasting, Flurry, and procs from talents, gear and enchants). Tick what to track; each tracked proc gets its own tab (or Options button) with its settings: graphic / text / sound. Maelstrom's tab holds its settings and look; Windfury's holds its options.
+- Check boxes now show a check mark when on (was a solid gold square).
+- Settings > Procs: the Clearcasting & Flurry tab is merged into one **Procs** list with every proc found on your talents, gear and enchants. Plain stat passives (Block, Dodge, Parry...) are no longer listed; gear procs show the item's icon and use Forever's real buff IDs where known.
+- New Settings > Procs list (`ProcList.lua`): your talents/passives and gear effects that look like procs are found automatically. Tick the ones you want and pick a style (text / icon / both) and sound for each. They show with Clearcasting and Flurry, and in combat the game draws their icons. Off by default; Rescan after changing talents or gear. A proc's icon in combat needs its buff's spell ID, which is learned when the buff is on you out of combat.
+- Maelstrom Bar look now sits along the bottom of where the lightning is drawn (like the foot of the parenthesis) instead of floating at its middle. Your saved position is unchanged.
+- Maelstrom: two new looks (`MaelstromArcs.lua`): **Arc**, one curved bar "(" or ")" in 5 segments filling from the bottom up, and **Two arcs** "( )", each movable on its own. Color, height and thickness are adjustable; in combat the game draws the stacks. All look settings moved to a new Procs > Look tab.
+- Fixed: the swing timer never moved on Forever (it listened to the combat log, which Forever blocks). It now uses the game's own PLAYER_SWING event, like ForeverAuras.
+- Lightning look: new Glow on/off (off draws the art plainly, without the soft halo that showed as a pink smear on bright ground), brightness and color tint.
+- The totem tracker is now called **Track Totems** (Move frames label, settings, Display list, chat).
+- Totem bar: choose Horizontal or Vertical layout, and whether it moves as one piece (default) or each piece moves on its own (positions are kept per layout). The drop-all bar is one bar in one color, with a section per element that lights up while that totem is down.
+- Totem bar: an element whose totem is down now always shows that totem's icon, even one that isn't on any of your clicks and even when the game hides totem info in combat (then the icon and its countdown are drawn by the game's widgets).
+- Lightning look: shows exactly one picture, the one for your stack count (they're whole pictures, not pieces to stack), at softer brightness, and nothing once the stacks are spent. In combat the game-drawn version uses an "at least n" and an "at most n" gate together.
+- Fixed: the Lightning look didn't draw. Its art now uses the game's file IDs (Maelstrom Weapon 1-4 and the full picture), and the in-combat pieces are sized through frames the addon still controls, so they work whichever look you logged in with and after resizing.
+- Fixed: in combat the Maelstrom bar showed the stack number but never filled. A game-drawn button drives only one stack bar, and the "full" glow's was replacing the fill's; the glow now has its own.
+- Totem bar: ALL is now a thin bar right under the four element icons (its segments light up per element that's down). Every piece (each element, the drop-all bar, the Calls, Totemic Recall, quick totems) can be dragged on its own in Move frames mode; Shift+drag moves the whole bar; "Reset icon positions" puts them back. New key bindings (`Bindings.xml`, Options > Keybindings > AddOns > Enhance Chamy Pack): drop all, each element's left- and right-click totem, Totemic Recall and the three Calls.
+- Fixed: the game-drawn Maelstrom bar / lightning and Clearcasting / Flurry icons never appeared in combat. The game locks them once combat starts, so they are now placed and switched on as combat begins (before the lock), not after.
+- Fixed: four texture paths with single backslashes (Lightning look art, its bars, the proc icon glow, the totem test icon) that the game couldn't find.
+- Maelstrom in combat: also watches Forever's second Maelstrom Weapon spell ID, and learns the real ID of your buff out of combat (saved), so the game-drawn bar matches it in combat. `/ecp maelstrom debug` shows what it's watching. Flurry: added Forever's extra spell IDs.
+- New **Totem bar** (`TotemBar.lua`) with click-casting like HealBot / VuhDo: each element (Earth, Fire, Water, Air) casts a totem per click (Left, Right, Middle, Shift+Left, Shift+Right, Ctrl+Left, Ctrl+Right), or removes your totem, and it all works in combat. Every click is set in Settings > Totems > Totem bar. The icon shows the totem you have down with its time left (green = the left-click totem, orange = another). ALL drops each left-click totem, one per click. Then Call of the Elements / Ancestors / Spirits (the ones you know; right-click one, "Choose Call totems" or `/ecp totem calls` to pick the 4 totems each drops, using the game's own multi-cast slots) and Totemic Recall. Optional quick-totem row (off by default). `/ecp totem debug` explains a click that does nothing.
+- Fight stats read your gear: every Chance on hit, proc Equip effect, Use effect and known weapon enchant (Crusader, Fiery Weapon, Lifestealing...) on what you wear is found from the item tooltips and tracked automatically. Reports get a **Gear procs** section (buff uptime, proc counts or estimates from damage, Use counts) and an **Other damage (probably procs)** section for damage that isn't from your own spells. New Settings > Stats > Gear tab and `/ecp stats gear`.
+- Maelstrom in combat: the game now draws the stacks itself (Blizzard's AuraContainer, the method ForeverAuras uses), on the bar and the lightning art, because Forever hides the buff from addons in combat. MAELSTROM READY falls back to the free + instant Lightning Bolt check when the buff can't be seen. New file `Native.lua`.
+- Clearcasting and Flurry icons are drawn by the game in combat too.
+- Cooldown Manager reading: uses the icon's `isActive` flag (the one readable in combat) and remembers the icon found out of combat.
+- Fight stats: buff uptime counts only the time the game let us see; hidden time shows as "[seen x%]" or "hidden by the game in combat" instead of 0%. Damage lists up to 10 spells plus every proc spell; Lightning Strike's hits are estimated from its damage (~250 per hit).
+- New default layout (Chamy's HUD): alert text at the top, a centered column (imbue warning, attack warning, proc icons, Maelstrom, swing timer, cooldowns) and totems on the left; smaller cooldown and totem icons, Friz Quadrata text. Existing settings keep their positions until you click Reset positions.
+- Moving frames: a grid in the background (gold center lines), and dropped frames snap to the screen center, other frames' edges and centers, or the grid, with gold guide lines while dragging. Hold Shift to place freely. Grid on/off on the move bar; settings on the General tab.
+- New fight stats (Settings > Stats, `/ecp stats`), off by default: per fight, combat time, every cast with casts per minute, Windfury Weapon / Totem procs per minute, Maelstrom ready count, and uptime % plus starts per minute for chosen buffs (Flurry, trinket procs...). The report shows the last fight (live while fighting), this session, and all saved fights grouped by the trinkets worn. Timed tests (countdown, then a fixed 1-10 minutes, ignoring combat, for training dummies), a live panel with the timer and counts, and proc spells counted by name (Lightning Strike by default). Damage, DPS and damage by spell from the game's damage meter, added when combat ends; for timed tests, choose the whole combat segment or a manual segment for exactly the test. New file `Stats.lua`: restart the game the first time.
+- Removed the Buff bar. Totems are shown only in the totem tracker (Blizzard's buff frame already shows all buffs). `/ecp buffs`, `/ecp watch` and `/ecp unwatch` are gone.
+- Totem tracker: other Shamans' totems turn grey when you're out of range and stay for up to a minute (they used to vanish after 15 seconds). Only your own totems show a timer. Other Shamans' totems are slightly smaller by default (44 instead of 36).
+- Cooldown ready alert: choose sound + visual, sound only, or visual only. Visuals: the tracker icon fades in and grows, a big spell icon above the alert text, and the blinking READY text. Ready sounds can play on any sound channel (Master, Sound effects, Dialog, Ambience, Music) and up to 3x louder. "Test alert" button.
+- Tracked skills can be reordered by dragging them in the settings list; the list scrolls when there are more than 11.
+- Maelstrom can show as the game's lightning art instead of a bar: one more piece lights up per stack (Display or Procs tab, or `/ecp maelstrom look lightning`).
+- Proc icons fade in and grow when they appear.
+- Totem bar: Earth, Fire, Water, Air order. Other Shamans' totems are in a row under yours, without totems you already have down and without duplicates.
+- Settings window: Cooldowns, Totems and Procs are split into sections. The blinking READY text option moved from General to Cooldowns > Ready alert. Test mode no longer closes the window.
+- Test mode: tracked skills come off cooldown every few seconds so the ready alerts can be previewed (no sound).
+- Totems that give no buff (Searing, Magma, Fire Nova, Tremor, Earthbind, ...) always stay in color instead of looking out of range.
+- Tremor Totem pulse display: a ring bursts on each pulse and a bar counts to the next one, with an optional sound (`/ecp totem tremor`).
+- Cooldown tracker: gap between icons setting, and a free placement layout where you drag each icon and it snaps to other icons' edges (Shift+drag moves the group).
+- Cooldown tracker: spells from your spellbook are suggested as you type, and **Find my cooldowns** lists every spell you know that has a cooldown.
+- New Flurry alert.
+- Maelstrom ready, Clearcasting and Flurry alerts can show as text, a big glowing spell icon, or both. The icons have their own movable spot and size.
+- New weapon imbue warning (always / in combat only / out of combat only / off), with an optional sound.
+- More alert sounds, plus every SharedMedia sound when another addon provides it. Long sound lists scroll.
+- Display tab: every part can be set to "Out of combat only".
+- New file `Procs.lua`: restart the game (not just `/reload`) the first time.
+- Settings window (`/ecp`) restyled in the Chamy Lab theme: navy panels, gold headings, flat checkboxes, buttons, dropdowns and sliders. The selected tab is gold. No settings changed.
+- Fixed: a frame you had moved jumped to a different spot when you changed its Size (Display tab) or the overall size. Frames now stay where you put them and grow or shrink around their center.
+- Locking frames or stopping test mode now clears all sample text and bars before redrawing only what's real, so no sample can stay stuck on screen.
+
 ## v1.8.0
 
 First release tracked in git. Features in this version:

@@ -1,0 +1,16 @@
+<Bindings>
+	<!-- Totem bar keys. The names shown in the Keybindings menu are set in TotemBar.lua. -->
+	<Binding name="CLICK EnhanceChamyPackTotemAll:LeftButton" header="ENHANCECHAMYPACK" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemEarth:LeftButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemFire:LeftButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemWater:LeftButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemAir:LeftButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemEarth:RightButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemFire:RightButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemWater:RightButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemAir:RightButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemRecall:LeftButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemCall1:LeftButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemCall2:LeftButton" category="ADDONS"/>
+	<Binding name="CLICK EnhanceChamyPackTotemCall3:LeftButton" category="ADDONS"/>
+</Bindings>
