@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Track Totems: other Shamans' totems now show whenever they're in your group (party or raid), in the open world, dungeons and raids. Not in a group, only your own totems show.
+  - Fixed: in a raid none showed. The combat log marks everyone in a raid as "raid", even your own group of five, so with "Include the whole raid" off nothing matched. Your group is now checked from the raid roster (and from your party list in a party).
+  - The "Include the whole raid" checkbox is now an **Other Shamans' totems from** choice (Totems > Options): My group (default: your party, or your group of five in a raid) or Whole raid. Command: `/ecp totem from group | raid`. If you had the checkbox on, you get Whole raid.
+  - Fixed: a totem from another Shaman in your group never showed. Forever gives addons no combat log, so those totems are found from the buff they put on you, and the buff check skipped every buff without a timer. Totem buffs have no timer: they last while you're in range. Totem buffs are now also looked up by their spell ID, which still works in combat.
+  - New `/ecp totem seen` shows, for each watched totem, whether its buff is found (or on your weapon, for Windfury), plus your buff names and weapon text.
 - Code cleanup: removed unused code, fixed out-of-date comments and settings notes, merged the two copies of the color picker, and kept party members' gear changes from triggering a proc rescan.
 - Settings > Cooldowns > Layout: new **Opacity** slider for the cooldown icons, under Icon size and Gap. It's the same setting as Display > Cooldown icons > Opacity.
 - Settings > Cooldowns and Procs / On-Use lists: the text next to each Options button now stays inside the list. It has a fixed width and wraps to a second line when needed. The skill-name column is a little narrower (long names end in "..."), and the cooldown summary is shorter: "Sound, Icon, READY text".

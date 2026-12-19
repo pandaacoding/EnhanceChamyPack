@@ -105,16 +105,17 @@ local function IsPassive(a)
     return (d == nil or d == 0) and (e == nil or e == 0)
 end
 
-local function ById(ids)
+-- keepPassive: also accept buffs without a timer (totem buffs last while you're in range)
+local function ById(ids, keepPassive)
     if not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return nil end
     for _, id in ipairs(ids) do
         local ok, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
-        if ok and (IsSecret(a) or a) and not IsPassive(a) then return a, true end
+        if ok and (IsSecret(a) or a) and (keepPassive or not IsPassive(a)) then return a, true end
     end
     return nil, false
 end
 
-local function ByName(names)
+local function ByName(names, keepPassive)
     if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
         -- every buff with the name, skipping the talent's permanent aura
         local want = {}
@@ -123,7 +124,7 @@ local function ByName(names)
             local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
             if not ok or not a then break end
             local name = not IsSecret(a) and a.name   -- an unreadable buff can't be told apart: skip it
-            if name and not IsSecret(name) and want[name] and not IsPassive(a) then return a, true end
+            if name and not IsSecret(name) and want[name] and (keepPassive or not IsPassive(a)) then return a, true end
         end
         return nil, false
     elseif C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
@@ -283,10 +284,10 @@ local function Learn(def, a)
 end
 
 local function FindBuff(def)
-    local a, found = ById(def.ids)
+    local a, found = ById(def.ids, def.keepPassive)
     if found then return a, true end
     if not AurasRestricted() then
-        local b, f = ByName(def.names)
+        local b, f = ByName(def.names, def.keepPassive)
         if f then Learn(def, b) end
         return b, f
     end

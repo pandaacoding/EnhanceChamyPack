@@ -20,7 +20,8 @@ D.totemWatch  = { ["Windfury"] = true, ["Grace of Air"] = true, ["Strength of Ea
 D.totemAll    = false     -- true = show every totem, not just the watch list
 D.totemOthers = true      -- show other Shamans' totems
 D.totemMineAll = true     -- always show ALL of your own totems (e.g. Searing), watch list or not
-D.totemRaid   = false     -- false = only your party (totems only buff your party)
+D.totemFrom   = "group"   -- other Shamans' totems from: "group" (your party / your group of
+                          -- five in a raid) or "raid" (the whole raid). Solo: only your own.
 D.totemMine   = 30        -- icon size for your totems
 D.totemOther  = 16        -- icon size for other Shamans' totems (smaller than yours)
 D.totemFromBuffs = true   -- also show watched totems you're getting the buff from (any Shaman)
@@ -49,6 +50,18 @@ local DURATION = {
 -- Buff name when it isn't simply the totem name without " Totem"
 local BUFF_NAME = {
     ["Grounding"] = "Grounding Totem Effect",
+}
+-- Spell IDs of the buffs the totems put on you (from ForeverAuras' spell list). With
+-- these the game can be asked by ID, which still works when it hides buff names in combat.
+-- (The resistance totems are left out: those buff IDs are shared with potions and others.)
+local BUFF_IDS = {
+    ["Grace of Air"]      = { 8836, 10626, 25360 },
+    ["Strength of Earth"] = { 8076, 8162, 8163, 10441, 25362 },
+    ["Mana Spring"]       = { 5677, 10491, 10493, 10494, 24853 },
+    ["Healing Stream"]    = { 5672, 6371, 6372, 10460, 10461 },
+    ["Stoneskin"]         = { 8072, 8156, 8157, 10403, 10404, 10405 },
+    ["Windwall"]          = { 15108, 15109, 15110 },
+    ["Mana Tide"]         = { 16191, 17355, 17360 },
 }
 -- Totems known to put a buff on you. Out of range = no buff = grey. Totems without a buff
 -- (Searing, Magma, Tremor, Earthbind...) can't be range-checked, so they always stay in
@@ -167,8 +180,10 @@ local function BuffDef(key)
     local d = buffDefs[key]
     if not d then
         local name = BUFF_NAME[key] or key
-        d = { ids = {}, names = { name, key .. " Totem" }, extraIds = {}, idSet = {},
+        -- keepPassive: totem buffs have no timer (they last while you're in range)
+        d = { ids = BUFF_IDS[key] or {}, names = { name, key .. " Totem" }, extraIds = {}, idSet = {}, keepPassive = true,
               nameSet = { [name] = true, [key .. " Totem"] = true }, dbKey = "cdm_" .. key }
+        for _, id in ipairs(d.ids) do d.idSet[id] = true end   -- (the Cooldown Manager matches by ID)
         buffDefs[key] = d
     end
     return d
@@ -194,6 +209,19 @@ local function FindTotemAura(key)
     local a, found = FindTotemAuraNow(key)
     auraCache[key] = { at = now, aura = a, found = found }
     return a, found
+end
+
+-- A watched totem's buff on you, from any Shaman: the buff finder, then your buff names
+-- ("Grace of Air", "Windfury Totem ..."), then the weapon ("Windfury Totem" enchant)
+local function TotemBuffFound(key)
+    local a, found = FindTotemAura(key)
+    if found then return a, true end
+    if aurasSecret then return nil, false end
+    local exact, withTotem = (BUFF_NAME[key] or key):lower(), key:lower() .. " totem"
+    for _, n in ipairs(auraNames) do
+        if n == exact or n:find(withTotem, 1, true) then return nil, true end
+    end
+    return nil, false
 end
 
 local function HasTotemBuff(key)
@@ -269,6 +297,66 @@ if CombatLogGetCurrentEventInfo then
 end
 
 local AFF_PARTY, AFF_RAID = 0x2, 0x4
+local FROM_LABEL = { group = "your group", raid = "the whole raid" }
+
+-- Whose totems to show. Totems only buff your own party (your own group of five in a
+-- raid), so that's the default. In a raid the combat log marks everyone "raid", even
+-- your own group, so the group number is checked from the raid roster. Works the same
+-- in the open world, dungeons and raids. Not in a group: only your own totems show.
+local function MyRaidGroup(guid)
+    for i = 1, (GetNumGroupMembers and GetNumGroupMembers() or 0) do
+        if UnitGUID("raid" .. i) == guid then
+            local _, _, group = GetRaidRosterInfo(i)
+            return group
+        end
+    end
+end
+
+local function InMyGroup(guid, flags)
+    if not IsInGroup() then return false end
+    if ns.db.totemFrom == "raid" and IsInRaid() then
+        return bit.band(flags or 0, AFF_PARTY + AFF_RAID) ~= 0 or MyRaidGroup(guid) ~= nil
+    end
+    if IsInRaid() then
+        local mine = MyRaidGroup(playerGUID)
+        return mine ~= nil and MyRaidGroup(guid) == mine
+    end
+    if bit.band(flags or 0, AFF_PARTY) ~= 0 then return true end
+    for i = 1, 4 do
+        if UnitGUID("party" .. i) == guid then return true end
+    end
+    return false
+end
+
+-- /ecp totem seen: the last totems the combat log showed other Shamans dropping
+local seenLog, logEvents = {}, 0
+
+local function OnCombatLog()
+    logEvents = logEvents + 1
+    local _, sub, _, srcGUID, srcName, srcFlags, _, destGUID, destName, _, _, spellID = CombatLogGetCurrentEventInfo()
+    if ns.IsSecret(sub) then return end
+    if sub == "SPELL_SUMMON" then
+        if ns.IsSecret(destName) or ns.IsSecret(srcGUID) or not destName or not destName:find("Totem") then return end
+        if srcGUID == playerGUID then
+            myTotemGUID[TotemKey(destName)] = destGUID
+            return
+        end
+        if ns.IsSecret(srcFlags) then srcFlags = 0 end
+        local ok = InMyGroup(srcGUID, srcFlags)
+        if ok then AddOtherTotem(destGUID, srcGUID, srcName, destName, spellID) end
+        table.insert(seenLog, 1, string.format("%s: %s (%s)", tostring(srcName), destName,
+            ok and "shown" or "skipped: not from " .. FROM_LABEL[ns.db.totemFrom or "group"]))
+        seenLog[9] = nil
+    elseif sub == "UNIT_DIED" or sub == "UNIT_DESTROYED" or sub == "SPELL_INSTAKILL" then
+        if ns.IsSecret(destGUID) or not destGUID then return end
+        others[destGUID] = nil
+        pulseAt[destGUID] = nil
+    elseif (sub == "SPELL_CAST_SUCCESS" or sub == "SPELL_DISPEL") and not ns.IsSecret(srcName)
+        and srcName and srcName:find("Tremor") then
+        local now = GetTime()
+        if not pulseAt[srcGUID] or now - pulseAt[srcGUID] > 0.5 then pulseAt[srcGUID] = now end
+    end
+end
 
 events:SetScript("OnEvent", function(_, event, unit, ...)
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
@@ -277,6 +365,11 @@ events:SetScript("OnEvent", function(_, event, unit, ...)
         return
     elseif event == "PLAYER_LOGIN" then
         playerGUID = UnitGUID("player")
+        -- the old "Include the whole raid" checkbox became the "Show totems from" choice
+        if ns.db.totemRaid ~= nil then
+            if ns.db.totemRaid then ns.db.totemFrom = "raid" end
+            ns.db.totemRaid = nil
+        end
         ScanAuras()
         pcall(ScanWeapons)
     elseif event == "UNIT_AURA" then
@@ -286,27 +379,7 @@ events:SetScript("OnEvent", function(_, event, unit, ...)
     elseif event == "GROUP_ROSTER_UPDATE" then
         if not IsInGroup() then wipe(others) end
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-        local _, sub, _, srcGUID, srcName, srcFlags, _, destGUID, destName, _, _, spellID = CombatLogGetCurrentEventInfo()
-        if sub == "SPELL_SUMMON" then
-            if not destName or not destName:find("Totem") then return end
-            if srcGUID == playerGUID then
-                myTotemGUID[TotemKey(destName)] = destGUID
-                return
-            end
-            local db = ns.db
-            if not db then return end
-            local inParty = bit.band(srcFlags or 0, AFF_PARTY) ~= 0
-            local inRaid = bit.band(srcFlags or 0, AFF_RAID) ~= 0
-            if inParty or (db.totemRaid and inRaid) then
-                AddOtherTotem(destGUID, srcGUID, srcName, destName, spellID)
-            end
-        elseif sub == "UNIT_DIED" or sub == "UNIT_DESTROYED" or sub == "SPELL_INSTAKILL" then
-            others[destGUID] = nil
-            pulseAt[destGUID] = nil
-        elseif (sub == "SPELL_CAST_SUCCESS" or sub == "SPELL_DISPEL") and srcName and srcName:find("Tremor") then
-            local now = GetTime()
-            if not pulseAt[srcGUID] or now - pulseAt[srcGUID] > 0.5 then pulseAt[srcGUID] = now end
-        end
+        if ns.db then pcall(OnCombatLog) end
     end
 end)
 
@@ -542,7 +615,7 @@ local function Update()
             local restricted = aurasSecret or (ns.AurasRestricted and ns.AurasRestricted())
             for key, on in pairs(db.totemWatch) do
                 if on and not shown[key] then
-                    local a, found = FindTotemAura(key)
+                    local a, found = TotemBuffFound(key)
                     if found then
                         buffSeen[key] = now
                         local icon = iconCache[key]
@@ -721,9 +794,12 @@ function ns.TotemCommand(rest)
     elseif sub == "others" then
         db.totemOthers = not db.totemOthers
         ns.Print("other Shamans' totems " .. (db.totemOthers and "shown" or "hidden"))
+    elseif sub == "from" and FROM_LABEL[arg:lower()] then
+        db.totemFrom = arg:lower()
+        ns.Print("other Shamans' totems from " .. FROM_LABEL[db.totemFrom])
     elseif sub == "raid" then
-        db.totemRaid = not db.totemRaid
-        ns.Print(db.totemRaid and "showing totems from the whole raid" or "showing totems from your party only")
+        db.totemFrom = db.totemFrom == "raid" and "group" or "raid"
+        ns.Print("other Shamans' totems from " .. FROM_LABEL[db.totemFrom])
     elseif sub == "big" and tonumber(arg) then
         db.totemMine = math.min(96, math.max(20, tonumber(arg)))
         ns.Print("your totem icons: " .. db.totemMine)
@@ -751,6 +827,38 @@ function ns.TotemCommand(rest)
     elseif sub == "debug" then
         if ns.TotemBarDebug then ns.TotemBarDebug() end
         return
+    elseif sub == "seen" then
+        ns.Print(string.format("combat log events received: %d%s", logEvents,
+            CombatLogGetCurrentEventInfo and "" or " (the game gives no combat log to addons)"))
+        ns.Print(string.format("you're %s; other Shamans' totems: %s, from %s",
+            IsInRaid() and "in a raid" or (IsInGroup() and "in a party" or "solo"),
+            db.totemOthers and "shown" or "hidden", FROM_LABEL[db.totemFrom or "group"]))
+        if #seenLog == 0 then
+            print("  no other Shaman's totem seen yet")
+        else
+            for _, line in ipairs(seenLog) do print("  " .. line) end
+        end
+        print("  (only watched totems show, and not ones you have down yourself)")
+        -- what the buff check sees, for each watched totem
+        ScanAuras()
+        pcall(ScanWeapons)
+        wipe(auraCache)
+        for key, on in pairs(db.totemWatch) do
+            if on then
+                local _, f = TotemBuffFound(key)
+                local onWeapon = weaponText ~= "" and weaponText:find(key:lower() .. " totem", 1, true) ~= nil
+                print(string.format("  %s: buff %s%s", key, f and "|cff55ff55found|r" or "|cffff5555not found|r",
+                    onWeapon and " (on your weapon)" or ""))
+            end
+        end
+        if aurasSecret then
+            print("  (the game is hiding buff names right now)")
+        else
+            print("  your buffs: " .. (#auraNames > 0 and table.concat(auraNames, ", ") or "none"))
+        end
+        local w = weaponText:gsub("\n", " | ")
+        print("  weapon text: " .. (w ~= "" and w:sub(1, 200) or "none"))
+        return
     elseif sub == "bar" then
         db.totemBar = not db.totemBar
         ns.Print("Track Totems " .. (db.totemBar and "ON" or "OFF"))
@@ -760,13 +868,15 @@ function ns.TotemCommand(rest)
         print("     e.g. /ecp totem add Mana Spring")
         print("  /ecp totem all  - show every totem, not just watched ones")
         print("  /ecp totem others  - show/hide other Shamans' totems")
-        print("  /ecp totem raid  - include the whole raid, not just your party")
+        print("  /ecp totem from group | raid  - other Shamans' totems from your group of five,")
+        print("     or the whole raid (not in a group: only your own totems show)")
         print("  /ecp totem big <size>  /ecp totem small <size>  - your / their icon size")
         print("  /ecp totem ants combat | always | off  - red running border when you're out of range")
         print("  /ecp totem mineall  - always show all your own totems (on), or only watched ones")
         print("  /ecp totem tremor [seconds]  - Tremor pulse display on/off, or set the pulse time")
         print("  /ecp totem bar  - turn Track Totems on/off")
         print("  /ecp totem debug  - why a totem bar click does nothing")
+        print("  /ecp totem seen  - the other Shamans' totems the addon has seen dropped")
         print("  /ecp totem calls  - choose the totems Call of the Elements / Ancestors / Spirits drop")
         return
     end

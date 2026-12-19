@@ -966,12 +966,14 @@ do
     Check(opts, 0, 0, "Track Totems on", function() return DB().totemBar end, function(v) DB().totemBar = v end)
     Check(opts, 0, -30, "Always show all of my own totems", function() return DB().totemMineAll end, function(v) DB().totemMineAll = v end)
     Check(opts, 0, -56, "Show other Shamans' totems", function() return DB().totemOthers end, function(v) DB().totemOthers = v end)
-    Check(opts, 0, -82, "Include the whole raid (not just my party)", function() return DB().totemRaid end, function(v) DB().totemRaid = v end)
-    Check(opts, 0, -108, "Show totems I'm getting buffs from", function() return DB().totemFromBuffs end, function(v) DB().totemFromBuffs = v end)
+    Check(opts, 0, -82, "Show totems I'm getting buffs from", function() return DB().totemFromBuffs end, function(v) DB().totemFromBuffs = v end)
     Dropdown(opts, 4, -144, "Red running border when out of range", { "always", "combat", "off" },
         function() return DB().totemAnts end, function(v) DB().totemAnts = v end, 220, VIS_LABELS)
     Slider(opts, 300, 0, "My totem icon size", 20, 96, 2, function() return DB().totemMine end, function(v) DB().totemMine = v end)
     Slider(opts, 300, -50, "Other Shamans' icon size", 16, 96, 2, function() return DB().totemOther end, function(v) DB().totemOther = v end)
+    Dropdown(opts, 304, -104, "Other Shamans' totems from", { "group", "raid" },
+        function() return DB().totemFrom end, function(v) if v == "raid" or v == "group" then DB().totemFrom = v end end, 220,
+        { group = "My group", raid = "Whole raid" })
 
     -- Watch list
     Label(opts, 0, -204, "Totems to watch (yours and other Shamans')")

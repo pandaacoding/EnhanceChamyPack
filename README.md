@@ -81,7 +81,8 @@ While frames are unlocked, a grid shows in the background and dropped frames sna
 | `/ecp totem add <totem>` / `remove <totem>` / `list` | Edit the watch list, e.g. `/ecp totem add Mana Spring` |
 | `/ecp totem all` | Show every totem, not just watched ones |
 | `/ecp totem others` | Show or hide other Shamans' totems |
-| `/ecp totem raid` | Include the whole raid, not just your party |
+| `/ecp totem from group` / `raid` | Other Shamans' totems from your group of five, or the whole raid (not in a group: only your own) |
+| `/ecp totem seen` | Check why another Shaman's totem doesn't show: whether each watched totem's buff is found on you |
 | `/ecp totem big <size>` / `small <size>` | Icon size for your totems / other Shamans' totems |
 | `/ecp totem ants combat \| always \| off` | Red running border when the buff is missing |
 | `/ecp totem tremor [seconds]` | Tremor pulse display on/off, or set the time between pulses |
