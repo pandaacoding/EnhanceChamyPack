@@ -16,6 +16,8 @@ Type `/ecp` in game to open the settings window.
 - **Weapon imbue warning**: `NO WEAPON IMBUE` when a weapon has no Windfury / Flametongue / Frostbrand / Rockbiter imbue. Show it always, in combat only, out of combat only, or never.
 - **Windfury proc** sound and `WINDFURY!` flash, for both Windfury Weapon and Windfury Totem procs.
 - **Fight stats** moved to their own addon, **Enhance Chamy Stats** (`/ecs`). It works without this pack.
+- **Enhancement, Elemental and Restoration**: each profile is for a spec, picked from your talents (Auto) or chosen by hand. Attack warnings, the swing timer, Maelstrom Weapon and Windfury are for Enhancement only. A new profile starts tracking your spec's cooldowns (e.g. Lava Burst and Elemental Mastery, or Nature's Swiftness, Riptide and Mana Tide), and the proc list adds your spec's procs (Power Surge, Tidal Waves). Gear procs and on-use trinkets work for every spec.
+- **Profiles**: every setting is saved in a profile (positions, tracked cooldowns, alerts, procs, totems, totem bar). Make as many as you like, and link one to each talent spec (Dual Spec): changing spec switches the whole setup. Settings > Profiles, or `/ecp profile`.
 - **Sounds**: a set of built-in game sounds, plus every sound from SharedMedia if another addon (DBM, Details, ...) provides it. Every sound setting has the same Sound, Channel and Loudness (up to 3x) menus.
 
 Characters that are not Shamans get only Track Totems.
@@ -61,7 +63,11 @@ While frames are unlocked, a grid shows in the background and dropped frames sna
 | `/ecp splash` | Turn the blinking READY text on/off for every tracked skill |
 | `/ecp warnsound <sound>` | Sound for NOT ATTACKING / TOO FAR |
 | `/ecp scale <0.5-3>` | Scale of the whole HUD |
-| `/ecp reset` | Reset positions and settings (your tracked spells are kept) |
+| `/ecp reset` | Reset the current profile's positions and settings (your tracked spells are kept) |
+| `/ecp spec auto` / `enhance` / `elemental` / `resto` | What the current profile is for (Auto follows your talents) |
+| `/ecp profile` | Show your profile and list them all |
+| `/ecp profile use <name>` / `new <name>` / `delete <name>` | Switch to a profile / make a copy of the current one / delete one |
+| `/ecp profile spec1 <name>` / `spec2 <name>` | The profile for each talent spec (switched to automatically); no name turns it off |
 
 **Cooldowns: `/ecp cd ...`**
 

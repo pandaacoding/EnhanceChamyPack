@@ -24,10 +24,10 @@ D.mwAlertAt   = 5          -- alert / sound when you reach this many stacks (1-5
 D.mwWidth     = 260
 D.mwVLength   = 120        -- Vertical bar: its own length (Reset positions: the column's height)
 D.mwHeight    = 16
-D.mwSound     = "none"     -- sound at full stacks
+D.mwSound     = "alarm"    -- sound at full stacks
 D.mwSplash    = true       -- "MAELSTROM READY" alert at full stacks
 D.mwHideEmpty = true       -- hide out of combat when you have no stacks
-D.mwLook      = "bar"      -- "bar", "vbar" (vertical), "lightning" (the game's Maelstrom art), "arc" or "arcs" (MaelstromArcs.lua)
+D.mwLook      = "arc"      -- "bar", "vbar" (vertical), "lightning" (the game's Maelstrom art), "arc" or "arcs" (MaelstromArcs.lua)
 D.mwArtGlow   = false      -- Lightning look: add light (the art's soft glow) or draw it plainly
 D.mwArtAlpha  = 0.8        -- Lightning look: brightness
 D.mwArtColor  = { 1, 1, 1 }   -- Lightning look: tint (white = the art's own colors)
@@ -37,7 +37,7 @@ D.flAlert     = true       -- Flurry alert
 D.flSound     = "none"
 -- How each proc alert looks: "text" (in the alert text area), "icon" (big spell icon,
 -- see Procs.lua) or "both"
-D.mwStyle     = "text"
+D.mwStyle     = "both"
 D.ccStyle     = "icon"
 D.flStyle     = "icon"
 
@@ -560,7 +560,7 @@ local function BuildNative()
         local db = ns.db
         local cur = db.mwLook or "bar"
         if look == "bar" then cur = IsBar(cur) and "bar" or cur end
-        if not (db.mwEnabled and not ns.testMode and cur == look) then return false end
+        if not (db.mwEnabled and ns.SpecUses("mw") and not ns.testMode and cur == look) then return false end
         -- the fight is starting: "in combat only" counts as shown, "out of combat only" as hidden
         local vis = db.look.mw and db.look.mw.vis or "always"
         if db.locked and (vis == "hidden" or vis == "ooc") then return false end
@@ -741,7 +741,7 @@ local function Update()
     pcall(UpdateClearcasting)
     pcall(UpdateFlurry)
 
-    if not db.mwEnabled then
+    if not (db.mwEnabled and ns.SpecUses("mw")) then
         pcall(box.Hide, box)
         ns.mwActive, ns.mwFull, ns.mwSecret = false, false, false
         return
@@ -902,6 +902,8 @@ ns.MaelstromRefresh = function()
     builtFor = nil
     if ns.db then pcall(Update) end
 end
+-- another profile: its look for the game-drawn bar
+ns.OnProfileChanged(function() if not InCombatLockdown() then pcall(BuildNative) end end)
 
 ---------------------------------------------------------------------------
 -- /ecp maelstrom

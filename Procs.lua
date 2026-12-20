@@ -15,7 +15,7 @@ D.procPoint  = { "CENTER", "CENTER", 0, -121 }
 D.procSize   = 56
 D.imbuePoint = { "CENTER", "CENTER", 0, 0 }
 D.imbueSound = "none"
-D.look.procs = { vis = "always", scale = 1, alpha = 1 }
+D.look.procs = { vis = "always", scale = 0.65, alpha = 0.4 }
 D.look.imbue = { vis = "always", scale = 1, alpha = 1, font = "Friz Quadrata", size = 26, color = { 1.00, 0.48, 0.10 } }
 
 local IsSecret = ns.IsSecret
@@ -122,7 +122,7 @@ local natives = {}
 local function Wanted(key, p)
     local db = ns.db
     if p and p.extra then return IconStyle(p.style) end
-    if key == "mw" then return db.mwEnabled and db.mwSplash and IconStyle(db.mwStyle) end
+    if key == "mw" then return db.mwEnabled and ns.SpecUses("mw") and db.mwSplash and IconStyle(db.mwStyle) end
     if key == "cc" then return db.ccAlert and IconStyle(db.ccStyle) end
     return db.flAlert and IconStyle(db.flStyle)
 end

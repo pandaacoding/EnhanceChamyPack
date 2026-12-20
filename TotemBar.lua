@@ -1,6 +1,8 @@
 -- Enhance Chamy Pack: Totem bar (click to drop totems)
 -- Layout:     [Earth][Fire][Water][Air]  [Calls...] [Totemic Recall]
---            [====== drop all (thin bar) ======]
+--            [====== drop all (thin bar) ======][R]
+--   * The drop-all bar goes under the icons or above them (Settings > Totems > Totem bar);
+--     its extra box [R] at the end casts Totemic Recall
 --   * Every piece can be dragged on its own in Move frames mode (Shift+drag moves the
 --     whole bar); Settings > Totems > Totem bar > Reset icon positions puts them back
 --   * Keys: Game Menu > Options > Keybindings > AddOns > Enhance Chamy Pack (drop all,
@@ -27,15 +29,17 @@ local D = ns.DEFAULTS
 D.tbEnabled   = true
 D.tbPoint     = { "CENTER", "CENTER", 0, -262 }
 D.tbSize      = 32
-D.tbQuickSize = 26
+D.tbQuickSize = 32
 D.tbVis       = "always"   -- "always", "combat" or "ooc"
 D.tbShowQuick = false    -- clicks cover most totems; the quick row is optional
-D.tbCalls     = true     -- show Call of the Elements / Ancestors / Spirits buttons (if you know them)
+D.tbCalls     = false    -- show Call of the Elements / Ancestors / Spirits buttons (if you know them)
 D.tbPreset    = 1
 D.tbPos       = {}       -- ["h:piece" / "v:piece"] = { x, y }: where you dragged a piece (undocked)
 D.tbDocked    = true     -- true: the bar moves as one; false: each piece moves on its own
 D.tbOrient    = "horizontal"   -- "horizontal" or "vertical"
-D.tbDropOrder = { "earth", "fire", "water", "air" }   -- the drop-all bar casts in this order (1 first)
+D.tbDropOrder = { "air", "fire", "earth", "water" }   -- the drop-all bar casts in this order (1 first)
+D.tbAllSide   = "above"  -- the drop-all bar: "below" the icons or "above" them (vertical: right / left)
+D.tbRecallBox = true     -- an extra box at the end of the drop-all bar that casts Totemic Recall
 -- The click setup is kept in tbPresets[tbPreset] (one setup; older versions had several).
 -- tbPresets and tbQuick are created once at login instead of being filled in from defaults.
 
@@ -71,7 +75,7 @@ ns.TB_CLICKS, ns.TB_DESTROY = CLICKS, DESTROY
 
 local function Binds(earth, fire, water, air)
     local function E(t)
-        return { left = t[1], right = t[2], middle = t[3], sleft = t[4], sright = DESTROY }
+        return { left = t[1], right = t[2], middle = t[3], sleft = t[4], cright = DESTROY }
     end
     return { earth = E(earth), fire = E(fire), water = E(water), air = E(air) }
 end
@@ -79,7 +83,7 @@ local function DefaultPresets()
     return {
         { name = "Totems", binds = Binds(
             { "Strength of Earth Totem", "Tremor Totem", "Stoneskin Totem", "Earthbind Totem" },
-            { "Searing Totem", "Magma Totem", "Flametongue Totem", "Frost Resistance Totem" },
+            { "Magma Totem", "Searing Totem", "Frost Resistance Totem", "Flametongue Totem" },
             { "Mana Spring Totem", "Poison Cleansing Totem", "Disease Cleansing Totem", "Healing Stream Totem" },
             { "Windfury Totem", "Grace of Air Totem", "Grounding Totem", "Tranquil Air Totem" }) },
     }
@@ -292,6 +296,26 @@ local RECALL = { "Totemic Recall", "Totemic Call" }
 local recallBtn = NewButton(true, "EnhanceChamyPackTotemRecall", "recall")
 recallBtn:SetAttribute("type1", "spell")
 
+-- The drop-all bar's extra box: Totemic Recall. It's stuck to the end of the bar and
+-- moves with it (dragging the box drags the bar).
+local recallBox = NewButton(true, "EnhanceChamyPackTotemRecallBox")
+recallBox:SetAttribute("type1", "spell")
+recallBox.time:Hide()
+-- plain like the drop-all bar (no squashed spell picture): a dark box with a lighter fill
+recallBox.icon:SetColorTexture(0.06, 0.08, 0.12, 1)
+recallBox.fill = recallBox:CreateTexture(nil, "ARTWORK", nil, 1)
+recallBox.fill:SetPoint("TOPLEFT", 1, -1)
+recallBox.fill:SetPoint("BOTTOMRIGHT", -1, 1)
+recallBox.fill:SetColorTexture(0.55, 0.62, 0.72, 1)
+recallBox:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:SetText(self.spell or "Totemic Recall")
+    GameTooltip:AddLine("Click: take all your totems back", 1, 1, 1)
+    GameTooltip:Show()
+end)
+recallBox:SetScript("OnDragStart", function() allBtn:GetScript("OnDragStart")(allBtn) end)
+recallBox:SetScript("OnDragStop", function() allBtn:GetScript("OnDragStop")(allBtn) end)
+
 ---------------------------------------------------------------------------
 -- Call of the Elements / Ancestors / Spirits (the game's multi-cast totem sets)
 -- Each Call drops the 4 totems set on its page of the multi-cast action bar:
@@ -431,6 +455,8 @@ local function ApplySpells()
     recallBtn.spell = recall
     recallBtn:SetAttribute("spell1", recall)
     recallBtn.icon:SetTexture(Icon(recall))
+    recallBox.spell = recall
+    recallBox:SetAttribute("spell1", recall)
 end
 
 Layout = function()
@@ -496,26 +522,32 @@ Layout = function()
     side[#side + 1] = recallBtn
 
     local allT = math.max(6, math.floor(size / 4))   -- the drop-all bar's thickness
+    local above = db.tbAllSide == "above"            -- drop-all bar before the icons
+    local barStep = allT + GAP                       -- how far the icons move when it's first
     local elemL = n * size + (n - 1) * GAP            -- the element group's length
     local sideL = #side * size + (#side - 1) * GAP
     local quickL = #names * qsize + math.max(0, #names - 1) * GAP
     local W, H
     if not vertical then
         -- [E][F][W][A]  [Calls][Recall]
-        -- [== drop all ==]
+        -- [== drop all ==][R]     (or above the icons)
         -- [quick totems]
         -- no gap before Recall / Calls: one even row
         W = elemL + GAP + sideL
         H = size + GAP + allT + (#names > 0 and (APART + qsize) or 0)
         local x = -W / 2
-        for i, b in ipairs(elemBtns) do Put(b, size, size, x + (i - 1) * (size + GAP), 0) end
-        Put(allBtn, elemL, allT, x, -(size + GAP))
+        local iconY = above and -barStep or 0
+        for i, b in ipairs(elemBtns) do Put(b, size, size, x + (i - 1) * (size + GAP), iconY) end
+        Put(allBtn, elemL, allT, x, above and 0 or -(size + GAP))
         for i, seg in ipairs(allBtn.segs) do
             seg:ClearAllPoints()
             seg:SetPoint("TOPLEFT", allBtn, "TOPLEFT", (i - 1) * (size + GAP) + 1, -1)
             seg:SetSize((i < n and size + GAP - 1 or size - 2), allT - 2)
         end
-        for i, b in ipairs(side) do Put(b, size, size, x + elemL + GAP + (i - 1) * (size + GAP), 0) end
+        for i, b in ipairs(side) do Put(b, size, size, x + elemL + GAP + (i - 1) * (size + GAP), iconY) end
+        recallBox:SetSize(size, allT)
+        recallBox:ClearAllPoints()
+        recallBox:SetPoint("TOPLEFT", allBtn, "TOPRIGHT", GAP, 0)
         for i = 1, #names do
             Put(quickBtns[i], qsize, qsize, -quickL / 2 + (i - 1) * (qsize + GAP), -(size + GAP + allT + APART))
         end
@@ -524,27 +556,33 @@ Layout = function()
         -- [F]|
         -- [W]|   (| = drop all)
         -- [A]|
-        -- [Calls] / [Recall] below
+        -- [Calls] / [Recall] below    (the drop-all bar can go on the left instead;
+        -- its Recall box [R] sits under it)
         W = size + GAP + allT + (#names > 0 and (APART + qsize) or 0)
         H = elemL + APART + sideL
         local x = -W / 2
-        for i, b in ipairs(elemBtns) do Put(b, size, size, x, -(i - 1) * (size + GAP)) end
-        Put(allBtn, allT, elemL, x + size + GAP, 0)
+        local iconX = above and x + barStep or x
+        for i, b in ipairs(elemBtns) do Put(b, size, size, iconX, -(i - 1) * (size + GAP)) end
+        Put(allBtn, allT, elemL, above and x or x + size + GAP, 0)
         for i, seg in ipairs(allBtn.segs) do
             seg:ClearAllPoints()
             seg:SetPoint("TOPLEFT", allBtn, "TOPLEFT", 1, -((i - 1) * (size + GAP) + 1))
             seg:SetSize(allT - 2, (i < n and size + GAP - 1 or size - 2))
         end
-        for i, b in ipairs(side) do Put(b, size, size, x, -(elemL + APART + (i - 1) * (size + GAP))) end
+        for i, b in ipairs(side) do Put(b, size, size, iconX, -(elemL + APART + (i - 1) * (size + GAP))) end
+        recallBox:SetSize(allT, size)
+        recallBox:ClearAllPoints()
+        recallBox:SetPoint("TOPLEFT", allBtn, "BOTTOMLEFT", 0, -APART)
         for i = 1, #names do
             Put(quickBtns[i], qsize, qsize, x + size + GAP + allT + APART, -(i - 1) * (qsize + GAP))
         end
     end
     bar:SetSize(W, H)
     bar.rowCount = n + #side
+    recallBox:SetShown(db.tbRecallBox ~= false)
 
     -- Move frames mode: pieces don't cast, they drag. Locked: they cast, no dragging.
-    local all = { allBtn, recallBtn }
+    local all = { allBtn, recallBtn, recallBox }
     for _, b in ipairs(elemBtns) do all[#all + 1] = b end
     for _, b in ipairs(callBtns) do all[#all + 1] = b end
     for _, b in ipairs(quickBtns) do all[#all + 1] = b end
@@ -682,6 +720,7 @@ local function Update()
         ShowCooldown(b)
     end
     ShowCooldown(recallBtn)
+    if recallBox:IsShown() then ShowCooldown(recallBox) end
     for i, e in ipairs(ELEMENTS) do
         local a = active[e.slot]
         local c = a.name and LIT or (a.hidden and HALF) or UNLIT
@@ -715,21 +754,30 @@ driver:SetScript("OnEvent", function(_, event)
     local db = ns.db
     if not db then return end
     if event == "PLAYER_LOGIN" then
-        if type(db.tbPresets) ~= "table" or #db.tbPresets == 0 then db.tbPresets = DefaultPresets() end
-        -- presets are gone: keep only the setup you were using
-        if #db.tbPresets > 1 then
-            db.tbPresets = { db.tbPresets[db.tbPreset] or db.tbPresets[1] }
-        end
-        db.tbPreset = 1
-        for _, pr in ipairs(db.tbPresets) do Upgrade(pr) end
-        if type(db.tbQuick) ~= "table" then
-            db.tbQuick = {}
-            for i, n in ipairs(DEFAULT_QUICK) do db.tbQuick[i] = n end
-        end
+        ns.TotemBarInitSaved()
         Layout()
     elseif bar.dirty or event == "SPELLS_CHANGED" then
         Layout()
     end
+end)
+-- The click setup and quick totems, made once per profile
+ns.TotemBarInitSaved = function()
+    local db = ns.db
+    if type(db.tbPresets) ~= "table" or #db.tbPresets == 0 then db.tbPresets = DefaultPresets() end
+    -- presets are gone: keep only the setup you were using
+    if #db.tbPresets > 1 then
+        db.tbPresets = { db.tbPresets[db.tbPreset] or db.tbPresets[1] }
+    end
+    db.tbPreset = 1
+    for _, pr in ipairs(db.tbPresets) do Upgrade(pr) end
+    if type(db.tbQuick) ~= "table" then
+        db.tbQuick = {}
+        for i, n in ipairs(DEFAULT_QUICK) do db.tbQuick[i] = n end
+    end
+end
+ns.OnProfileChanged(function()
+    ns.TotemBarInitSaved()
+    Dirty()   -- laid out again on the next update (out of combat)
 end)
 driver:SetScript("OnUpdate", function(_, elapsed)
     local db = ns.db

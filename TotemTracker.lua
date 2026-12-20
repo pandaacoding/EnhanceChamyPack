@@ -25,7 +25,7 @@ D.totemFrom   = "group"   -- other Shamans' totems from: "group" (your party / y
 D.totemMine   = 30        -- icon size for your totems
 D.totemOther  = 16        -- icon size for other Shamans' totems (smaller than yours)
 D.totemFromBuffs = true   -- also show watched totems you're getting the buff from (any Shaman)
-D.totemAnts   = "combat"  -- red running border: "combat", "always" or "off"
+D.totemAnts   = "always"  -- red running border: "combat", "always" or "off"
 D.totemBuffSeen = {}      -- totems we've seen give you a buff (others never go grey)
 D.tremorPulse = true      -- show Tremor Totem's pulses
 D.tremorInterval = 4      -- seconds between Tremor pulses
@@ -192,6 +192,7 @@ end
 -- returns aura, found (aura may be hidden/"secret" in combat; test "found" only)
 -- Answers are kept for a moment: the tracker redraws ~30 times a second and asking the
 -- game (and the Cooldown Manager) for every watched totem each time slowed it down.
+-- A buff change (UNIT_AURA) clears them, so a new or lost buff shows on the next redraw.
 local auraCache = {}   -- [key] = { at, aura, found }
 local AURA_CACHE = 0.2
 local function FindTotemAuraNow(key)
@@ -297,6 +298,19 @@ if CombatLogGetCurrentEventInfo then
 end
 
 local AFF_PARTY, AFF_RAID = 0x2, 0x4
+
+-- the old "Include the whole raid" checkbox became the "Other Shamans' totems from" choice
+local function UpgradeSaved()
+    if ns.db.totemRaid ~= nil then
+        if ns.db.totemRaid then ns.db.totemFrom = "raid" end
+        ns.db.totemRaid = nil
+    end
+end
+ns.OnProfileChanged(function()
+    UpgradeSaved()
+    wipe(auraCache)
+    wipe(lastKnown)
+end)
 local FROM_LABEL = { group = "your group", raid = "the whole raid" }
 
 -- Whose totems to show. Totems only buff your own party (your own group of five in a
@@ -365,11 +379,7 @@ events:SetScript("OnEvent", function(_, event, unit, ...)
         return
     elseif event == "PLAYER_LOGIN" then
         playerGUID = UnitGUID("player")
-        -- the old "Include the whole raid" checkbox became the "Show totems from" choice
-        if ns.db.totemRaid ~= nil then
-            if ns.db.totemRaid then ns.db.totemFrom = "raid" end
-            ns.db.totemRaid = nil
-        end
+        UpgradeSaved()
         ScanAuras()
         pcall(ScanWeapons)
     elseif event == "UNIT_AURA" then
@@ -566,9 +576,12 @@ local function Update()
     local db = ns.db
     if not db.totemBar or not ns.Allowed("totems") then bar:Hide() return end
     local now = GetTime()
-    if aurasDirty and now - aurasScannedAt >= 0.1 then
+    -- your buffs changed: read them again (at most 20 times a second; buff events
+    -- come constantly in combat)
+    if aurasDirty and now - aurasScannedAt >= 0.05 then
         aurasDirty, aurasScannedAt = false, now
         ScanAuras()
+        wipe(auraCache)
     end
     wipe(list)
 
@@ -753,16 +766,35 @@ DrawTotem = function(b, t, size, now, inCombat)
         b:Show()
 end
 
+-- Weapon enchants (Windfury Totem): the enchant info is cheap to ask for, so it's
+-- checked on every redraw, and the weapon text is read again only when it changes
+-- (an enchant appears, ends or is replaced)
+local lastEnchant
+local function CheckWeapons()
+    local ok, hasMain, _, _, mainId, hasOff, _, _, offId = pcall(GetWeaponEnchantInfo)
+    if not ok then return end
+    local S = ns.IsSecret
+    -- hidden from addons right now (combat): leave it to the once-a-second re-read
+    if S(hasMain) or S(mainId) or S(hasOff) or S(offId) then return end
+    local sig = tostring(hasMain) .. ":" .. tostring(mainId) .. ":" .. tostring(hasOff) .. ":" .. tostring(offId)
+    if sig ~= lastEnchant then
+        lastEnchant = sig
+        pcall(ScanWeapons)
+        wipe(auraCache)
+    end
+end
+
 local tick = 0
 events:SetScript("OnUpdate", function(_, elapsed)
     if not ns.db or not GetTotemInfo then return end
     tick = tick + elapsed
     if tick < 0.03 then return end
     tick = 0
+    CheckWeapons()
     pcall(Update)
 end)
 
--- weapon enchant text can change without an inventory event (totem refresh)
+-- weapon enchant text can change without a visible change above: re-read it now and then
 C_Timer.NewTicker(1, function() if ns.db then pcall(ScanWeapons) end end)
 
 ---------------------------------------------------------------------------

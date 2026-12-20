@@ -7,9 +7,9 @@ local ADDON_NAME, ns = ...
 
 local D = ns.DEFAULTS
 D.wfEnabled = true
-D.wfWeapon  = true     -- Windfury Weapon procs
-D.wfTotem   = true     -- Windfury Totem procs
-D.wfSound   = "wolf"
+D.wfWeapon  = false    -- Windfury Weapon procs
+D.wfTotem   = false    -- Windfury Totem procs
+D.wfSound   = "none"
 D.wfText    = true     -- flash "WINDFURY!" in the alert area
 
 -- Proc spells (not the casts that put Windfury on your weapon or drop the totem)
@@ -27,7 +27,7 @@ local function Proc(kind)
     if now - last[kind] < 0.25 then return end
     last[kind] = now
     local db = ns.db
-    if not db or not db.wfEnabled then return end
+    if not db or not db.wfEnabled or not ns.SpecUses("wf") then return end
     if kind == "weapon" and not db.wfWeapon then return end
     if kind == "totem" and not db.wfTotem then return end
     ns.PlaySetting(db, "wfSound")

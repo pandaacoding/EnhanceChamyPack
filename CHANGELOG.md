@@ -1,7 +1,25 @@
 # Changelog
 
-## Unreleased
+## v2.0.0 (not released yet)
 
+Big upgrade: profiles, Dual Spec, Elemental and Restoration support. Your settings are carried over into a "Default" profile, but older versions can't read the new saved-settings layout, so keep a copy of `WTF\Account\<account>\SavedVariables\EnhanceChamyPack.lua` if you may want to go back to v1.8.0.
+
+- **Elemental and Restoration**: each profile now has a **Spec** (Settings > Profiles): Auto (the talent tree with the most points), Enhancement, Elemental or Restoration. `/ecp spec`.
+  - Attack warnings, the swing timer, Maelstrom Weapon and Windfury are Enhancement only: hidden for Elemental and Restoration.
+  - First login with a new profile tracks your spec's cooldowns: Elemental: Lava Burst, Elemental Mastery, Flame Shock, Earth Shock, Chain Lightning. Restoration: Nature's Swiftness, Riptide, Mana Tide Totem, Earth Shock. (Grounding Totem for both.)
+  - The proc list adds your spec's procs: Power Surge (Elemental and Restoration) and Tidal Waves (Restoration), with their Forever buff IDs. Flurry is listed for Enhancement only.
+  - With Auto, changing talents or spec switches the parts right away.
+  - Proc alerts ignore a talent's or rune's own permanent aura (no timer) that shares the proc's name, so they don't stay lit.
+- New defaults (Chamy's setup). They only apply to new profiles and to settings you've never changed:
+  - Maelstrom: the arc look in green, "both" alert style, Alarm sound at full stacks, always shown at full size.
+  - Display: red alert text, swing timer at 0.8 size, cooldown icons at 60% opacity and 34 px, proc icons at 0.65 size and 40% opacity.
+  - Track Totems: red running border always on when you're out of range.
+  - Totem bar: drop-all bar above the icons, drop order Air, Fire, Earth, Water, Call buttons off, quick totems at 32 px. Fire: left click Magma, right Searing, middle Frost Resistance, Shift+Left Flametongue. Ctrl+Right removes the totem (was Shift+Right).
+  - Windfury: proc alerts off and no sound until you turn them on.
+- **Profiles**: every setting is now saved in a profile, and each character picks one. New Settings > **Profiles** tab: switch profile, make a new one (a copy of the one in use), copy another profile's settings into this one, or delete one. **Dual Spec**: link a profile to each spec, and the pack switches to it when you change spec (a switch during combat waits until the fight ends). Your current settings become the "Default" profile. What the pack learns about the game (spell IDs, Cooldown Manager entries) is shared by every profile. `/ecp reset` now resets only the current profile. Commands: `/ecp profile`.
+- Track Totems reacts faster. A buff you gain or lose (walking into or out of a totem's range) shows on the next redraw instead of up to 0.3 s later. Windfury Totem on your weapon shows as soon as the enchant appears, instead of up to 1 s later.
+- Swing timer: new **Always show** option (General > Swing timer, on by default). When you're not swinging, the bar stays on screen, empty, with your weapon speed on the right. Turn it off to hide the bar between fights as before. Display > Swing timer > Show (in combat / out of combat / hidden) still applies.
+- Totem bar: the drop-all bar can go **above** the totem icons instead of below them (Settings > Totems > Totem bar > Drop-all bar; in the vertical layout: left or right). The bar has a new box at its end that casts **Totemic Recall**; it moves with the bar and can be turned off ("Totemic Recall box at its end").
 - Track Totems: other Shamans' totems now show whenever they're in your group (party or raid), in the open world, dungeons and raids. Not in a group, only your own totems show.
   - Fixed: in a raid none showed. The combat log marks everyone in a raid as "raid", even your own group of five, so with "Include the whole raid" off nothing matched. Your group is now checked from the raid roster (and from your party list in a party).
   - The "Include the whole raid" checkbox is now an **Other Shamans' totems from** choice (Totems > Options): My group (default: your party, or your group of five in a raid) or Whole raid. Command: `/ecp totem from group | raid`. If you had the checkbox on, you get Whole raid.

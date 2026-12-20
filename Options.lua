@@ -458,7 +458,7 @@ local function ShowPage(i)
     Refresh()
 end
 
-local TAB_W = 85   -- six tabs across the window
+local TAB_W = 80   -- six tabs across the window
 
 local function NewPage(name)
     local i = #pages + 1
@@ -576,6 +576,7 @@ do
 
     local swingBox = Box(274, 0, 266, 66, "Swing timer")
     Check(swingBox, 0, 0, "Swing timer bar", function() return DB().swingBar end, function(v) DB().swingBar = v end)
+    Check(swingBox, 136, 0, "Always show", function() return DB().swingAlways end, function(v) DB().swingAlways = v end)
 
     local sizeBox = Box(274, -76, 266, 140, "Size")
     Slider(sizeBox, 0, 0, "Overall size", 0.5, 2, 0.05, function() return DB().scale end, function(v) DB().scale = v end,
@@ -1053,6 +1054,11 @@ do
             box:SetPoint("TOPLEFT", LABELW + (i - 1) * (BOXW + 4), y)
         end
     end
+    Dropdown(tbar, 4, -330, "Drop-all bar", { "below", "above" }, function() return DB().tbAllSide end,
+        function(v) if not InCombatLockdown() then DB().tbAllSide = v end end, 200,
+        { below = "Below (vertical: right)", above = "Above (vertical: left)" })
+    Check(tbar, 304, -348, "Totemic Recall box at its end", function() return DB().tbRecallBox ~= false end,
+        function(v) if not InCombatLockdown() then DB().tbRecallBox = v end end)
     Check(tbar, 0, -392, "Show Call of the Elements / Ancestors / Spirits", function() return DB().tbCalls end, function(v) DB().tbCalls = v end)
     local callBtn = Button(tbar, "Choose Call totems", 150, function()
         if ns.TotemCallSetup then ns.TotemCallSetup() end
@@ -1646,6 +1652,115 @@ do
         textGroup:SetShown(isText)
         mwGroup:SetShown(selected == "mw")
         noText:SetShown(not isText and selected ~= "mw")
+    end)
+end
+
+---------------------------------------------------------------------------
+-- Profiles: which settings this character uses, and one per spec (Dual Spec)
+---------------------------------------------------------------------------
+do
+    local p = NewPage("Profiles")
+    local P = function() return ns.Profiles end
+    local NONE = "__none"
+    local function Names() return P() and P().List() or {} end
+    local function WithNone()
+        local list = { NONE }
+        for _, n in ipairs(Names()) do list[#list + 1] = n end
+        return list
+    end
+    local function NoneLabel(v) return v == NONE and "- (no switch)" or v end
+    local function Others()
+        local cur, list = P() and P().Current(), {}
+        for _, n in ipairs(Names()) do if n ~= cur then list[#list + 1] = n end end
+        return list
+    end
+
+    -- 1) the profile in use
+    Dropdown(p, 4, 0, "Profile in use", Names, function() return P() and P().Current() or "" end,
+        function(v) if P() then P().Use(v) end end, 240)
+    -- what this profile is for: the melee parts and the starting skills follow it
+    Dropdown(p, 274, 0, "Spec for this profile", { "auto", "enhance", "elemental", "resto" },
+        function() return DB().spec or "auto" end,
+        function(v) DB().spec = v if ns.SpecChanged then ns.SpecChanged() end end, 240, ns.SPEC_LABELS)
+    local specInfo = Note(p, 4, -50, 520, "")
+    table.insert(refreshers, function()
+        local det = ns.DetectedSpec and ns.DetectedSpec()
+        local now = ns.Spec and ns.Spec() or "enhance"
+        specInfo:SetText("Working as |cffffffff" .. (ns.SPEC_LABELS[now] or now) .. "|r"
+            .. (det and (" (your talents: " .. ns.SPEC_LABELS[det] .. ")") or " (no talent points found)")
+            .. ". Attack warnings, swing timer, Maelstrom Weapon and Windfury are for Enhancement only. "
+            .. "Every setting is saved in the profile: positions, cooldowns, alerts, procs and totems.")
+    end)
+
+    -- 2) a new profile (a copy of the one in use)
+    Label(p, 0, -100, "New profile", nil, T.accentSoft)
+    local box = CreateFrame("EditBox", nil, p, "BackdropTemplate")
+    box:SetSize(240, 24)
+    box:SetPoint("TOPLEFT", 4, -118)
+    box:SetAutoFocus(false)
+    box:SetMaxLetters(32)
+    Skin(box, T.bgDeep, T.line)
+    box:SetFontObject("GameFontHighlight")
+    box:SetTextColor(unpack(T.text))
+    box:SetTextInsets(8, 8, 0, 0)
+    box:SetScript("OnEditFocusGained", function(self) self:SetBackdropBorderColor(unpack(T.accent)) end)
+    box:SetScript("OnEditFocusLost", function(self) self:SetBackdropBorderColor(unpack(T.line)) end)
+    local function Create()
+        local name = (box:GetText() or ""):match("^%s*(.-)%s*$")
+        if name == "" or not P() then return end
+        if P().New(name) then
+            box:SetText("")
+            box:ClearFocus()
+            P().Use(name)
+        else
+            ns.Print("there's already a profile called " .. name .. ".")
+        end
+        Refresh()
+    end
+    box:SetScript("OnEnterPressed", Create)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    local createBtn = Button(p, "Create", 90, Create)
+    createBtn:SetPoint("LEFT", box, "RIGHT", 10, 0)
+    Note(p, 4, -148, 520, "Starts as a copy of the profile in use, then switches to it.")
+
+    -- 3) copy another profile into this one, or delete one
+    local copyFrom, deleteName
+    Dropdown(p, 4, -176, "Copy settings from", Others, function() return copyFrom or "-" end,
+        function(v) copyFrom = v end, 240)
+    local copyBtn = Button(p, "Copy into this profile", 170, function()
+        if copyFrom and P() and P().CopyFrom(copyFrom) then
+            ns.Print("copied the settings of " .. copyFrom .. " into " .. P().Current() .. ".")
+            copyFrom = nil
+        end
+        Refresh()
+    end)
+    copyBtn:SetPoint("TOPLEFT", 260, -194)
+
+    Dropdown(p, 4, -236, "Delete a profile", Others, function() return deleteName or "-" end,
+        function(v) deleteName = v end, 240)
+    local delBtn = Button(p, "Delete", 90, function()
+        if deleteName and P() and P().Delete(deleteName) then
+            ns.Print("deleted profile " .. deleteName .. ".")
+            deleteName = nil
+        end
+        Refresh()
+    end)
+    delBtn:SetPoint("TOPLEFT", 260, -254)
+    Note(p, 4, -286, 520, "The profile in use can't be deleted: switch to another one first.")
+
+    -- 4) Dual Spec: a profile for each spec, switched to automatically
+    Label(p, 0, -324, "Dual Spec", nil, T.accent)
+    for i = 1, 2 do
+        Dropdown(p, 4 + (i - 1) * 270, -348, "Spec " .. i .. " uses", WithNone,
+            function() return P() and P().GetSpec(i) or NONE end,
+            function(v) if P() then P().SetSpec(i, v ~= NONE and v or nil) end end, 240, NoneLabel)
+    end
+    local specNote = Note(p, 4, -402, 520, "")
+    table.insert(refreshers, function()
+        local s = P() and P().ActiveSpec() or 1
+        specNote:SetText("You're in spec " .. s .. ". When you change spec, the pack switches to that spec's profile "
+            .. "(set one up for each spec, e.g. \"Enhance\" and \"Resto\"). \"- (no switch)\" keeps the profile in use. "
+            .. "A switch in combat waits until the fight ends. Each character remembers its own choices.")
     end)
 end
 

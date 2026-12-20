@@ -42,23 +42,24 @@ local DEFAULTS = {
     showAttacking = false,
     warnSound = "none",      -- sound when NOT ATTACKING / TOO FAR appears
     swingBar = true,
+    swingAlways = true,   -- keep the swing bar on screen when you're not swinging (empty)
     swingWidth = 220,
     scale = 1.0,
     -- Display settings for each part (Settings > Display)
     -- vis: "always", "combat" (in combat only), "ooc" (out of combat only) or "hidden"
     look = {
         status = { vis = "combat", scale = 1, alpha = 1, font = "Friz Quadrata", size = 30, color = { 0.80, 0.07, 0.07 } },
-        alert  = { vis = "combat", scale = 1, alpha = 1, font = "Friz Quadrata", size = 34, color = { 1.00, 0.82, 0.29 } },
-        swing  = { vis = "combat", scale = 1, alpha = 1 },
-        mw     = { vis = "combat", scale = 0.8, alpha = 1 },
-        cds    = { vis = "always", scale = 1, alpha = 1 },
+        alert  = { vis = "combat", scale = 1, alpha = 1, font = "Friz Quadrata", size = 34, color = { 0.80, 0.07, 0.07 } },
+        swing  = { vis = "combat", scale = 0.8, alpha = 1 },
+        mw     = { vis = "always", scale = 1, alpha = 1 },
+        cds    = { vis = "always", scale = 1, alpha = 0.6 },
         totems = { vis = "always", scale = 1, alpha = 1 },
     },
     spells = {},             -- tracked cooldowns: { id = 123, sound = "none" }
     soon = 3,                -- seconds left that count as "ready soon"
     splash = true,           -- big "<Spell> READY" text
     cdHideReady = false,     -- true = only show icons that are on cooldown
-    cdIconSize = 32,
+    cdIconSize = 34,
     cdLabels = false,        -- spell name under each cooldown icon
     cdGap = 1,               -- space between icons (row layout and snapping)
     cdLayout = "row",        -- "row" = centered row, "free" = drag each icon anywhere
@@ -68,12 +69,13 @@ local DEFAULTS = {
     -- (each tracked skill has its own sound / channel / loudness / pop / big icon / text;
     --  these older shared settings only seed skills saved by older versions)
     cdAlertMode = "both",
-    cdChannel = "Master",    -- sound channel: its volume slider in the game's Audio settings controls these sounds
+    cdChannel = "SFX",       -- sound channel: its volume slider in the game's Audio settings controls these sounds
     cdLoud = 1,              -- 1-3: the sound is played this many times at once (louder)
     cdPop = true,
     cdBigIcon = true,
     cdInvert = false,        -- icon colors: false = ready in color, on cooldown grey; true = the other way round
-    seeded = false,          -- Enhancement skills added on first login
+    seeded = false,          -- your spec's skills added on first login
+    spec = "auto",           -- what this profile is for: "auto" (from your talents), "enhance", "elemental" or "resto"
 }
 
 ns.DEFAULTS = DEFAULTS
@@ -562,11 +564,55 @@ local attackSlot
 local testMode = false
 local warningShown, lastWarnSound = false, 0
 
+---------------------------------------------------------------------------
+-- Spec: Enhancement, Elemental or Restoration. A profile can name one, or follow your
+-- talents ("auto": the tree with the most points). The melee parts (attack warnings,
+-- swing timer, Maelstrom Weapon, Windfury) are for Enhancement only.
+---------------------------------------------------------------------------
+local SPEC_TREES = { "elemental", "enhance", "resto" }   -- the Shaman talent trees, in the game's order
+ns.SPEC_LABELS = { auto = "Auto (from talents)", enhance = "Enhancement", elemental = "Elemental", resto = "Restoration" }
+local detectedSpec
+
+-- The talent tree with the most points (nil with no points spent)
+local function DetectSpec()
+    if not (GetNumTalentTabs and GetTalentTabInfo) then return nil end
+    local best, bestPts = nil, 0
+    for i = 1, math.min(#SPEC_TREES, GetNumTalentTabs() or 0) do
+        local r = { pcall(GetTalentTabInfo, i) }
+        if r[1] then
+            -- newer clients: id, name, description, icon, pointsSpent; older: name, icon, pointsSpent
+            local pts = r[6]
+            if type(pts) ~= "number" or ns.IsSecret(pts) then pts = r[4] end
+            if type(pts) == "number" and not ns.IsSecret(pts) and pts > bestPts then
+                best, bestPts = SPEC_TREES[i], pts
+            end
+        end
+    end
+    return best
+end
+
+-- The spec the pack works for right now
+function ns.Spec()
+    local s = db and db.spec
+    if s and s ~= "auto" and ns.SPEC_LABELS[s] then return s end
+    return detectedSpec or "enhance"
+end
+ns.DetectedSpec = function() return detectedSpec end
+
+-- Parts that only make sense for one spec
+local SPEC_ONLY = { status = "enhance", swing = "enhance", mw = "enhance", wf = "enhance" }
+function ns.SpecUses(part)
+    local only = SPEC_ONLY[part]
+    return not only or ns.Spec() == only
+end
+
 -- Should this part be visible right now?
 -- (Display: always / in combat only / out of combat only / hidden)
 local function Allowed(key)
     -- Non-Shamans get the totem tracker only
     if not ns.isShaman and key ~= "totems" then return false end
+    -- a part your spec doesn't use stays hidden, even while moving frames
+    if not ns.SpecUses(key) then return false end
     if not db.locked or testMode then return true end
     local l = db.look[key]
     local v = l and l.vis or "always"
@@ -718,10 +764,20 @@ local function UpdateSwing()
     local now = GetTime()
     local active = swingSpeed > 0 and (IsAttacking() or testMode) and now - lastSwing < swingSpeed * 2
     if not active then
-        swing:SetShown(not db.locked)
-        if not db.locked then swing:SetValue(0.5) end
+        -- not swinging: an empty bar showing your weapon speed (or hidden)
+        if not db.locked then
+            swing:SetValue(0.5)
+        else
+            swing:SetValue(0)
+        end
+        swing.spark:Hide()
+        swing.left:SetText("")
+        local ok, speed = pcall(UnitAttackSpeed, "player")
+        swing.right:SetText(ok and type(speed) == "number" and not ns.IsSecret(speed) and string.format("%.1f", speed) or "")
+        swing:SetShown(db.swingAlways or not db.locked)
         return
     end
+    swing.spark:Show()
     local elapsed = math.min(now - lastSwing, swingSpeed)
     swing:SetValue(elapsed / swingSpeed)
     swing.spark:SetPoint("CENTER", swing, "LEFT", swing:GetWidth() * elapsed / swingSpeed, 0)
@@ -1128,8 +1184,14 @@ ns.CooldownSpells = function()
     return out
 end
 
--- First login on a Shaman: track the Enhancement skills you actually know
-local ENHANCE_SPELLS = { "Stormstrike", "Earth Shock", "Flame Shock", "Grounding Totem", "Shamanistic Rage" }
+-- First login on a Shaman (each new profile): track your spec's skills that you know.
+-- The first one found also gets the big ready icon.
+local SPEC_SPELLS = {
+    enhance   = { "Stormstrike", "Earth Shock", "Flame Shock", "Grounding Totem", "Shamanistic Rage", "Lava Lash" },
+    elemental = { "Lava Burst", "Elemental Mastery", "Flame Shock", "Earth Shock", "Chain Lightning", "Grounding Totem" },
+    resto     = { "Nature's Swiftness", "Riptide", "Mana Tide Totem", "Earth Shock", "Grounding Totem" },
+}
+local SPEC_NAMES = { enhance = "Enhancement", elemental = "Elemental", resto = "Restoration" }
 
 SeedEnhancement = function()
     if db.seeded then return end
@@ -1139,16 +1201,17 @@ SeedEnhancement = function()
     local _, class = UnitClass("player")
     if class ~= "SHAMAN" or #db.spells > 0 then return end
     local added = {}
-    for _, spell in ipairs(ENHANCE_SPELLS) do
+    local spec = ns.Spec()
+    for _, spell in ipairs(SPEC_SPELLS[spec] or SPEC_SPELLS.enhance) do
         local name, _, id = SpellInfo(spell)
         local known = id and ((IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id)))
         if known then
-            table.insert(db.spells, { id = id, sound = "none", alert = (name == "Stormstrike") })
+            table.insert(db.spells, { id = id, sound = "none", alert = (#added == 0) })
             added[#added + 1] = name
         end
     end
     if #added > 0 then
-        Print("tracking your Enhancement skills: " .. table.concat(added, ", ") .. ". Change with /ecp cd")
+        Print("tracking your " .. (SPEC_NAMES[spec] or "") .. " skills: " .. table.concat(added, ", ") .. ". Change with /ecp cd")
     end
 end
 
@@ -1751,6 +1814,215 @@ cds:SetScript("OnMouseUp", function() AcceptCursorSpell() end)
 ---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
+-- Profiles
+-- EnhanceChamyPackDB = {
+--   profiles = { [name] = every setting },
+--   chars    = { ["Name - Realm"] = { profile = name, spec = { [1] = name, [2] = name } } },
+-- }
+-- Each character uses one profile; a talent spec (Dual Spec) can have its own, and the
+-- pack switches to it when you change spec. What the pack learns about the game (spell
+-- IDs, Cooldown Manager entries) isn't a setting: it's shared by every profile.
+---------------------------------------------------------------------------
+local DEFAULT_PROFILE = "Default"
+local root, charKey
+local profileHooks = {}
+-- modules that keep anything from the settings: called after a profile switch
+ns.OnProfileChanged = function(fn) profileHooks[#profileHooks + 1] = fn end
+
+local SHARED = { mwSpellIds = true, mwCdmID = true, ccCdmID = true, flCdmID = true, mwIdsV2 = true,
+                 mwPassiveIds = true, totemBuffSeen = true, procIds = true }
+local function IsShared(k) return SHARED[k] or (type(k) == "string" and k:find("^cdm_") ~= nil) end
+
+local function DeepCopy(t)
+    if type(t) ~= "table" then return t end
+    local out = {}
+    for k, v in pairs(t) do out[k] = DeepCopy(v) end
+    return out
+end
+
+-- One-time updates to settings saved by older versions
+local function Migrate(d)
+    if not d.schema then
+        -- the Buff bar was removed (totems live in the totem tracker)
+        d.buffPoint, d.buffMode, d.watch = nil, nil, nil
+        if d.look then d.look.buffs = nil end
+        -- other Shamans' totems: new default size (only if never changed)
+        if d.totemOther == 36 then d.totemOther = 44 end
+        d.schema = 2
+    end
+end
+
+local function Char()
+    root.chars[charKey] = root.chars[charKey] or {}
+    local c = root.chars[charKey]
+    c.spec = c.spec or {}
+    return c
+end
+
+local function FirstProfile()
+    if root.profiles[DEFAULT_PROFILE] then return DEFAULT_PROFILE end
+    local names = {}
+    for n in pairs(root.profiles) do names[#names + 1] = n end
+    table.sort(names)
+    return names[1]
+end
+
+-- Make a profile the live settings (no refresh: see SetProfile)
+local function UseProfile(name)
+    local p = root.profiles[name]
+    if not p then return false end
+    if db and db ~= p then
+        for k, v in pairs(db) do if IsShared(k) then p[k] = v end end
+    end
+    CopyDefaults(DEFAULTS, p)
+    Migrate(p)
+    db = p
+    ns.db = p
+    Char().profile = name
+    return true
+end
+
+local function LoadProfiles()
+    local saved = EnhanceChamyPackDB
+    if type(saved) ~= "table" or type(saved.profiles) ~= "table" then
+        -- settings saved before profiles existed become the "Default" profile
+        saved = { profiles = { [DEFAULT_PROFILE] = type(saved) == "table" and saved or {} } }
+    end
+    saved.chars = type(saved.chars) == "table" and saved.chars or {}
+    EnhanceChamyPackDB = saved
+    root = saved
+    if not next(root.profiles) then root.profiles[DEFAULT_PROFILE] = {} end
+    charKey = (UnitName("player") or "?") .. " - " .. (GetRealmName and GetRealmName() or "?")
+    local want = Char().profile
+    if not (want and root.profiles[want]) then want = FirstProfile() end
+    UseProfile(want)
+end
+
+local function ActiveSpec()
+    if C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup then
+        local ok, g = pcall(C_SpecializationInfo.GetActiveSpecGroup)
+        if ok and type(g) == "number" then return g end
+    end
+    if GetActiveTalentGroup then
+        local ok, g = pcall(GetActiveTalentGroup)
+        if ok and type(g) == "number" then return g end
+    end
+    return 1
+end
+
+-- Every part picks up the (new) settings and redraws
+local function Reloaded()
+    for _, fn in ipairs(profileHooks) do pcall(fn) end
+    if loggedIn then ApplyLayout() end
+    if ns.TotemBarRefresh then ns.TotemBarRefresh() end
+    if ns.MaelstromRefresh then ns.MaelstromRefresh() end
+    if ns.OptionsRefresh then ns.OptionsRefresh() end
+end
+
+local pendingProfile
+local SetProfile
+-- Switch the live settings and redraw everything (out of combat: the totem bar and the
+-- game-drawn displays can't change in combat, so a switch then waits for it to end)
+SetProfile = function(name, quiet)
+    if not (root and root.profiles[name]) then return false end
+    if ns.db == root.profiles[name] then Char().profile = name return true end
+    if InCombatLockdown() then
+        pendingProfile = name
+        Print("switching to profile |cffffff00" .. name .. "|r when combat ends.")
+        return true
+    end
+    pendingProfile = nil
+    UseProfile(name)
+    Reloaded()
+    if not quiet then Print("profile: |cffffff00" .. name .. "|r") end
+    return true
+end
+
+-- The profile linked to the spec you're in, if there is one
+local function SpecProfile()
+    local want = Char().spec[ActiveSpec()]
+    if want and root.profiles[want] then return want end
+end
+
+ns.Profiles = {
+    List = function()
+        local names = {}
+        for n in pairs(root.profiles) do names[#names + 1] = n end
+        table.sort(names)
+        return names
+    end,
+    Current = function() return Char().profile end,
+    Use = function(name) return SetProfile(name) end,
+    -- a new profile starts as a copy of the current one (or of another profile)
+    New = function(name, from)
+        name = name and name:match("^%s*(.-)%s*$")
+        if not name or name == "" or root.profiles[name] then return false end
+        local src = root.profiles[from or Char().profile] or db
+        local copy = {}
+        for k, v in pairs(src) do if not IsShared(k) then copy[k] = DeepCopy(v) end end
+        root.profiles[name] = copy
+        return true
+    end,
+    -- copy another profile's settings into the current one
+    CopyFrom = function(from)
+        local src = root.profiles[from]
+        if not src or src == db or InCombatLockdown() then return false end
+        for k in pairs(db) do if not IsShared(k) then db[k] = nil end end
+        for k, v in pairs(src) do if not IsShared(k) then db[k] = DeepCopy(v) end end
+        local name = Char().profile
+        db = nil   -- load the same profile again, with the copied settings
+        UseProfile(name)
+        Reloaded()
+        return true
+    end,
+    -- the current profile can't be deleted, nor the last one
+    Delete = function(name)
+        if not root.profiles[name] or name == Char().profile then return false end
+        root.profiles[name] = nil
+        local fallback = FirstProfile()
+        for _, c in pairs(root.chars) do
+            if c.profile == name then c.profile = fallback end
+            if c.spec then for i, n in pairs(c.spec) do if n == name then c.spec[i] = nil end end end
+        end
+        return true
+    end,
+    ActiveSpec = ActiveSpec,
+    GetSpec = function(i) return Char().spec[i] end,
+    -- link a spec to a profile (nil = no automatic switch); switches now if it's your spec
+    SetSpec = function(i, name)
+        Char().spec[i] = (name and root.profiles[name]) and name or nil
+        if name and i == ActiveSpec() then SetProfile(name) end
+    end,
+}
+
+-- Talents changed: work out the spec again; if it's different, every part redraws
+-- (with "Auto" the melee parts come and go with it)
+local function SpecChanged()
+    local before = ns.Spec()
+    detectedSpec = DetectSpec()
+    if ns.Spec() ~= before and loggedIn and not InCombatLockdown() then Reloaded() end
+end
+ns.SpecChanged = function() if loggedIn and not InCombatLockdown() then Reloaded() end end
+
+local profileEvents = CreateFrame("Frame")
+for _, e in ipairs({ "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED" }) do
+    pcall(profileEvents.RegisterEvent, profileEvents, e)
+end
+profileEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
+profileEvents:SetScript("OnEvent", function(_, event)
+    if not root then return end
+    if event == "PLAYER_REGEN_ENABLED" then
+        if pendingProfile then SetProfile(pendingProfile) end
+        return
+    end
+    if event == "ACTIVE_TALENT_GROUP_CHANGED" then
+        local want = SpecProfile()
+        if want then SetProfile(want) end
+    end
+    SpecChanged()
+end)
+
 local events = CreateFrame("Frame")
 for _, e in ipairs({
     "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTER_COMBAT", "PLAYER_LEAVE_COMBAT",
@@ -1779,19 +2051,7 @@ local playerGUID
 events:SetScript("OnEvent", function(self, event, ...)
     if event == "ADDON_LOADED" then
         if ... ~= ADDON_NAME then return end
-        EnhanceChamyPackDB = EnhanceChamyPackDB or {}
-        CopyDefaults(DEFAULTS, EnhanceChamyPackDB)
-        db = EnhanceChamyPackDB
-        ns.db = db
-        -- One-time updates to settings saved by older versions
-        if not db.schema then
-            -- the Buff bar was removed (totems live in the totem tracker)
-            db.buffPoint, db.buffMode, db.watch = nil, nil, nil
-            if db.look then db.look.buffs = nil end
-            -- other Shamans' totems: new default size (only if never changed)
-            if db.totemOther == 36 then db.totemOther = 44 end
-            db.schema = 2
-        end
+        LoadProfiles()
         MakeMovable(status, "statusPoint", "Attack warning", "status")
         MakeMovable(swing, "swingPoint", "Swing timer", "swing")
         MakeMovable(cds, "cdPoint", "Cooldowns", "cds")
@@ -1803,6 +2063,10 @@ events:SetScript("OnEvent", function(self, event, ...)
         playerGUID = UnitGUID("player")
         local _, class = UnitClass("player")
         ns.isShaman = class == "SHAMAN"
+        -- the spec you logged in with may have its own profile (before anything draws)
+        local specProfile = SpecProfile()
+        if specProfile then UseProfile(specProfile) end
+        detectedSpec = DetectSpec()
         FindAttackSlot()
         loggedIn = true
         SeedEnhancement()
@@ -2009,12 +2273,43 @@ SlashCmdList.ENHANCECHAMYPACK = function(input)
     elseif cmd == "scale" and tonumber(rest) then
         db.scale = math.min(3, math.max(0.5, tonumber(rest)))
         Print("scale set to " .. db.scale)
+    elseif cmd == "spec" then
+        local want = (rest or ""):lower()
+        local alias = { auto = "auto", enh = "enhance", enhance = "enhance", enhancement = "enhance",
+                        ele = "elemental", elemental = "elemental", resto = "resto", restoration = "resto" }
+        if alias[want] then
+            db.spec = alias[want]
+            ns.SpecChanged()
+        end
+        Print("spec: |cffffff00" .. ns.SPEC_LABELS[db.spec or "auto"] .. "|r, working as "
+            .. ns.SPEC_LABELS[ns.Spec()] .. ".  /ecp spec auto | enhance | elemental | resto")
+    elseif cmd == "profile" or cmd == "profiles" then
+        local P = ns.Profiles
+        local sub2, name = (rest or ""):match("^(%S*)%s*(.-)$")
+        sub2 = (sub2 or ""):lower()
+        if sub2 == "use" and name ~= "" then
+            if not P.Use(name) then Print("no profile called " .. name) end
+        elseif sub2 == "new" and name ~= "" then
+            if P.New(name) then P.Use(name) else Print("can't make a profile called " .. name .. " (it may already exist)") end
+        elseif sub2 == "delete" and name ~= "" then
+            if P.Delete(name) then Print("deleted profile " .. name) else Print("can't delete " .. name .. " (it's in use, or doesn't exist)") end
+        elseif (sub2 == "spec1" or sub2 == "spec2") then
+            local i = tonumber(sub2:sub(5))
+            P.SetSpec(i, name ~= "" and name or nil)
+            Print("spec " .. i .. (P.GetSpec(i) and (" uses profile " .. P.GetSpec(i)) or ": no profile of its own"))
+        else
+            Print("profile: |cffffff00" .. P.Current() .. "|r (spec " .. P.ActiveSpec() .. ")   profiles: " .. table.concat(P.List(), ", "))
+            print("  /ecp profile use <name>  |  new <name> (copy of this one)  |  delete <name>")
+            print("  /ecp profile spec1 <name>  |  spec2 <name>  - switch to it in that spec (no name: off)")
+        end
     elseif cmd == "reset" then
+        -- resets the current profile only (what the pack learned about the game stays)
         local spells = db.spells
-        wipe(EnhanceChamyPackDB)
-        CopyDefaults(DEFAULTS, EnhanceChamyPackDB)
+        for k in pairs(db) do if not IsShared(k) then db[k] = nil end end
+        CopyDefaults(DEFAULTS, db)
         db.spells = spells
-        Print("positions and settings reset (your tracked spells were kept).")
+        Print("positions and settings of profile |cffffff00" .. Char().profile .. "|r reset (your tracked spells were kept).")
+        Reloaded()
     else
         Print("type |cffffff00/ecp|r to open the settings window. Commands:")
         print("  /ecp unlock (or /ecp move) | lock  - move frames, drag spells onto the Cooldowns box")
@@ -2025,6 +2320,8 @@ SlashCmdList.ENHANCECHAMYPACK = function(input)
         print("  /ecp maelstrom  - Maelstrom Weapon bar options")
         print("  /ecp warnsound <" .. SoundList() .. ">  - sound for NOT ATTACKING / TOO FAR")
         print("  /ecp toggle | ooc | swing | timer | splash")
+        print("  /ecp profile  - profiles (one per spec with Dual Spec)")
+        print("  /ecp spec auto | enhance | elemental | resto  - what this profile is for")
         print("  /ecp scale <0.5-3>    /ecp reset")
         return
     end

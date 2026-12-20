@@ -12,3 +12,6 @@ desktop.ini
 
 # Local backups
 *_backup_*/
+
+# Your own saved settings (copied out of the game for safekeeping)
+SavedVariables backup/

@@ -16,7 +16,7 @@ D.mwArcRPoint = { "CENTER", "CENTER", 130, -20 }
 D.mwArcSide   = "left"        -- one arc: "left" = "(" or "right" = ")"
 D.mwArcHeight = 160
 D.mwArcThick  = 10
-D.mwArcColor  = { 0.45, 0.78, 1 }
+D.mwArcColor  = { 0.3, 1, 0.3 }
 
 local MAX = 5
 local SPAN = 100              -- degrees of the circle the arc covers
@@ -118,7 +118,7 @@ end
 local built = false
 local function Wanted(side)
     local db = ns.db
-    if not db.mwEnabled then return false end
+    if not (db.mwEnabled and ns.SpecUses("mw")) then return false end
     if db.mwLook == "arcs" then return true end
     if db.mwLook == "arc" then return (db.mwArcSide == "right") == (side == "right") end
     return false
@@ -200,6 +200,8 @@ driver:RegisterEvent("SPELLS_CHANGED")
 driver:SetScript("OnEvent", function()
     if ns.db then BuildNative() end
 end)
+-- another profile: its colors and look
+ns.OnProfileChanged(function() if not InCombatLockdown() then pcall(BuildNative) end end)
 local tick = 0
 driver:SetScript("OnUpdate", function(_, elapsed)
     if not ns.db then return end

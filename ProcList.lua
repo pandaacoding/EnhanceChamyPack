@@ -32,6 +32,9 @@ local NAME_IDS = {
     ["Unleashed Rage"]        = { 30802, 30803, 30804, 30805, 30806, 30807, 30808, 30809, 30810, 30811 },
     ["Berserking"]            = { 20554, 23505, 24378, 1286304 },
     ["Fury of Forgewright"]   = { 15494, 1301046 },
+    -- Season of Discovery runes (Elemental / Restoration)
+    ["Power Surge"]           = { 415105, 468526 },
+    ["Tidal Waves"]           = { 432041, 432042 },
 }
 -- Talents whose buff has another name
 local TALENT_BUFF = {
@@ -44,7 +47,13 @@ local TALENT_BUFF = {
 local PROC_TALENTS = {
     ["Elemental Devastation"] = true, ["Flurry"] = true, ["Unleashed Rage"] = true,
     ["Elemental Focus"] = true, ["Shamanistic Focus"] = true, ["Eye of the Storm"] = true,
-    ["Natural Perfection"] = true,
+    ["Natural Perfection"] = true, ["Power Surge"] = true, ["Tidal Waves"] = true,
+}
+-- Procs always listed for a spec (runes aren't always in the spellbook or talent list)
+local SPEC_PROCS = {
+    enhance   = { "Flurry", "Elemental Devastation" },
+    elemental = { "Elemental Devastation", "Power Surge" },
+    resto     = { "Power Surge", "Tidal Waves" },
 }
 
 -- A passive is a proc when its text says what triggers it; plain stat passives
@@ -222,9 +231,10 @@ local function Rescan()
     -- Shaman proc talents are always listed: the game doesn't always say which talents
     -- you have (passives may be missing from the spellbook and the talent list)
     Add("Clearcasting", nil, "talent")
-    Add("Flurry", nil, "talent")
     local _, class = UnitClass("player")
-    if class == "SHAMAN" then Add("Elemental Devastation", nil, "talent") end
+    if class == "SHAMAN" then
+        for _, name in ipairs(SPEC_PROCS[ns.Spec and ns.Spec() or "enhance"] or {}) do Add(name, nil, "talent") end
+    end
     pcall(ScanPassives)
     pcall(ScanTalents)
     pcall(ScanGearBuffs)
@@ -317,11 +327,20 @@ end
 ---------------------------------------------------------------------------
 -- Watching the ones that are on
 ---------------------------------------------------------------------------
+-- A proc buff runs out; a buff with no timer is a talent's or rune's own passive aura
+-- (it shares the name), not the proc
+local function IsPassive(a)
+    if IsSecret(a) or type(a) ~= "table" then return false end
+    local ok, d, e = pcall(function() return a.duration, a.expirationTime end)
+    if not ok or IsSecret(d) or IsSecret(e) then return false end
+    return (d == nil or d == 0) and (e == nil or e == 0)
+end
+
 local function ById(ids)
     if not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return false end
     for _, id in ipairs(ids) do
         local ok, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
-        if ok and (IsSecret(a) or a) then return true end
+        if ok and (IsSecret(a) or a) and not IsPassive(a) then return true end
     end
     return false
 end
@@ -335,7 +354,7 @@ local function Poll()
         if not on and not (ns.AurasRestricted and ns.AurasRestricted()) and C_UnitAuras
             and C_UnitAuras.GetAuraDataBySpellName then
             local ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, "player", p.name, "HELPFUL")
-            on = ok and a and not IsSecret(a) and true or false
+            on = ok and a and not IsSecret(a) and not IsPassive(a) and true or false
         end
         now[p.key] = on and true or false
         if on and not wasOn[p.key] and not ns.testMode then ns.PlaySetting(p, "sound") end
@@ -343,6 +362,12 @@ local function Poll()
     wasOn = now
     ns.procActive = now
 end
+
+-- another profile: its own tracked procs
+ns.OnProfileChanged(function()
+    dirty = true
+    C_Timer.After(0.5, function() if dirty and not InCombatLockdown() then Rescan() end end)
+end)
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "PLAYER_EQUIPMENT_CHANGED",
