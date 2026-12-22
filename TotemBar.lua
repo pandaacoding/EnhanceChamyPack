@@ -27,9 +27,10 @@ local ADDON_NAME, ns = ...
 
 local D = ns.DEFAULTS
 D.tbEnabled   = true
-D.tbPoint     = { "CENTER", "CENTER", 0, -262 }
+D.tbPoint     = { "CENTER", "CENTER", -2.7, -234.6 }
 D.tbSize      = 32
 D.tbQuickSize = 32
+D.tbGap      = 1        -- space between icons (with the same icon unit everywhere: General icon gap)
 D.tbVis       = "always"   -- "always", "combat" or "ooc"
 D.tbShowQuick = false    -- clicks cover most totems; the quick row is optional
 D.tbCalls     = false    -- show Call of the Elements / Ancestors / Spirits buttons (if you know them)
@@ -37,7 +38,7 @@ D.tbPreset    = 1
 D.tbPos       = {}       -- ["h:piece" / "v:piece"] = { x, y }: where you dragged a piece (undocked)
 D.tbDocked    = true     -- true: the bar moves as one; false: each piece moves on its own
 D.tbOrient    = "horizontal"   -- "horizontal" or "vertical"
-D.tbDropOrder = { "air", "fire", "earth", "water" }   -- the drop-all bar casts in this order (1 first)
+D.tbDropOrder = { "air", "earth", "fire", "water" }   -- the drop-all bar casts in this order (1 first)
 D.tbAllSide   = "above"  -- the drop-all bar: "below" the icons or "above" them (vertical: right / left)
 D.tbRecallBox = true     -- an extra box at the end of the drop-all bar that casts Totemic Recall
 -- The click setup is kept in tbPresets[tbPreset] (one setup; older versions had several).
@@ -466,7 +467,11 @@ Layout = function()
     if not db or not db.tbPresets then return end
     ApplySpells()
     local size, qsize = db.tbSize or 32, db.tbQuickSize or 26
-    local GAP, APART = 2, 6          -- touching borders inside a group; a little apart between groups
+    if ns.SyncIconSizes then ns.SyncIconSizes() end
+    size = db.tbSize or size
+    local GAP, APART = db.tbGap or 2, 6   -- touching borders inside a group; a little apart between groups
+    -- border: 1px like the cooldown icons when the icon unit is shared, else 2px
+    local edge = db.iconLink and 1 or 2
     local pos = db.tbPos or {}
     local docked = db.tbDocked ~= false
     local vertical = db.tbOrient == "vertical"
@@ -587,6 +592,11 @@ Layout = function()
     for _, b in ipairs(callBtns) do all[#all + 1] = b end
     for _, b in ipairs(quickBtns) do all[#all + 1] = b end
     for _, b in ipairs(all) do
+        if b.border then
+            b.border:ClearAllPoints()
+            b.border:SetPoint("TOPLEFT", -edge, edge)
+            b.border:SetPoint("BOTTOMRIGHT", edge, -edge)
+        end
         b:EnableMouse(true)
         if db.locked then
             b:RegisterForClicks("AnyUp", "AnyDown")

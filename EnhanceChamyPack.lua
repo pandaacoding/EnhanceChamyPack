@@ -23,14 +23,15 @@ local FONTS = {
 -- Settings
 ---------------------------------------------------------------------------
 local DEFAULTS = {
-    -- Default layout (Chamy's HUD): alert text up top, a centered column below the
-    -- character (imbue warning, attack warning, proc icons, Maelstrom, swing timer,
-    -- cooldowns), totems to the left. Offsets are from the screen center.
-    statusPoint = { "CENTER", "CENTER", 0, -60 },
-    swingPoint  = { "CENTER", "CENTER", 0, -176 },
-    cdPoint     = { "CENTER", "CENTER", 0, -203 },
-    splashPoint = { "CENTER", "CENTER", 0, 145 },
-    bigPoint = { "CENTER", "CENTER", 0, 215 },   -- big "ready" icons (just above the alert text)
+    -- Default layout (Chamy's HUD): ready icons and alert text up top; under the
+    -- character the attack warning, imbue warning and proc icons, then a column of totem
+    -- bar, swing timer, cooldowns and consumables; Track Totems to the left.
+    -- Offsets are from the screen center (taken from Chamy's own setup).
+    statusPoint = { "CENTER", "CENTER", 3.3, -74 },
+    swingPoint  = { "CENTER", "CENTER", -4.7, -263 },
+    cdPoint     = { "CENTER", "CENTER", 0.3, -286.4 },
+    splashPoint = { "CENTER", "CENTER", 15, 160 },
+    bigPoint = { "CENTER", "CENTER", 0, 277.2 },   -- big "ready" icons (just above the alert text)
     -- Moving frames (Move frames): grid in the background, snapping on drop
     grid = true,             -- show a grid while frames are unlocked
     gridSize = 32,           -- grid spacing, counted out from the screen center
@@ -59,7 +60,13 @@ local DEFAULTS = {
     soon = 3,                -- seconds left that count as "ready soon"
     splash = true,           -- big "<Spell> READY" text
     cdHideReady = false,     -- true = only show icons that are on cooldown
-    cdIconSize = 34,
+    -- One icon unit for the cooldown icons and the totem bar, so their rows line up (their
+    -- own size / gap settings are set from these, allowing for each one's Size in the
+    -- Display tab). Off: each keeps its own size and gap. Consumables have their own size.
+    iconLink = true,
+    iconSize = 32,
+    iconGap = 1,
+    cdIconSize = 32,
     cdLabels = false,        -- spell name under each cooldown icon
     cdGap = 1,               -- space between icons (row layout and snapping)
     cdLayout = "row",        -- "row" = centered row, "free" = drag each icon anywhere
@@ -74,6 +81,7 @@ local DEFAULTS = {
     cdPop = true,
     cdBigIcon = true,
     cdInvert = false,        -- icon colors: false = ready in color, on cooldown grey; true = the other way round
+    cdSeen = {},             -- [spellID] = cooldown in seconds, seen after you cast it (shared by every profile)
     seeded = false,          -- your spec's skills added on first login
     spec = "auto",           -- what this profile is for: "auto" (from your talents), "enhance", "elemental" or "resto"
 }
@@ -214,6 +222,15 @@ local function IsSecret(v)
     return issecretvalue ~= nil and issecretvalue(v) or false
 end
 ns.IsSecret = IsSecret
+
+-- Spells cast on enemies; when the game can't say, treat it as one
+local function IsHarmful(id)
+    local f = (C_Spell and C_Spell.IsSpellHarmful) or IsHarmfulSpell
+    if not f then return true end
+    local ok, r = pcall(f, id)
+    if not ok or IsSecret(r) or r == nil then return true end
+    return r == true or r == 1
+end
 
 -- channel: "Master", "SFX", "Dialog", "Ambience" or "Music" (each has its own volume
 -- slider in the game's Audio settings). times: 1-3 copies at once = louder. WoW gives
@@ -525,7 +542,7 @@ local function ResetPositions()
         local d = DEFAULTS[key]
         db[key] = { d[1], d[2], d[3], d[4] }
     end
-    if ns.LineUp then ns.LineUp() end   -- the default spots: everything lined up
+    -- the default spots are Chamy's layout (DEFAULTS); Line up is no longer applied here
 end
 
 -- A frame that saves its spot under another key (the Maelstrom bar and the lightning
@@ -1144,12 +1161,50 @@ local function IsTracked(id, name)
     return false
 end
 
--- Base cooldown in milliseconds (0 if none or unknown)
+-- Base cooldown in milliseconds (0 if none or unknown). Some spells (runes) report 0:
+-- then the cooldown seen after a cast counts.
 local function BaseCooldown(id)
-    if not GetSpellBaseCooldown then return 0 end
-    local ok, cd = pcall(GetSpellBaseCooldown, id)
-    if ok and type(cd) == "number" and not IsSecret(cd) then return cd end
-    return 0
+    if GetSpellBaseCooldown then
+        local ok, cd = pcall(GetSpellBaseCooldown, id)
+        if ok and type(cd) == "number" and not IsSecret(cd) and cd > 0 then return cd end
+    end
+    local seen = db and db.cdSeen and db.cdSeen[id]
+    return seen and seen * 1000 or 0
+end
+
+-- Does the spell's tooltip mention a cooldown ("6 sec cooldown")? Read once per spell;
+-- the answers are cleared when your spells change.
+local tipCooldown = {}
+local function TooltipCooldown(id)
+    if tipCooldown[id] ~= nil then return tipCooldown[id] end
+    local found = false
+    if C_TooltipInfo and C_TooltipInfo.GetSpellByID then
+        local ok, data = pcall(C_TooltipInfo.GetSpellByID, id)
+        if ok and type(data) == "table" and type(data.lines) == "table" then
+            for _, l in ipairs(data.lines) do
+                for _, t in ipairs({ l.leftText, l.rightText }) do
+                    if type(t) == "string" and not IsSecret(t) then
+                        local low = t:lower()
+                        -- "6 sec cooldown", "1.5 min cooldown" (the global cooldown isn't listed)
+                        if low:find("%d") and low:find("cooldown", 1, true) then found = true end
+                    end
+                end
+            end
+            tipCooldown[id] = found   -- only keep an answer when the tooltip was there
+        end
+    end
+    return found
+end
+-- new spells or runes: read the tooltips again
+local spellsEvents = CreateFrame("Frame")
+spellsEvents:RegisterEvent("SPELLS_CHANGED")
+pcall(spellsEvents.RegisterEvent, spellsEvents, "RUNE_UPDATED")
+spellsEvents:SetScript("OnEvent", function() wipe(tipCooldown) end)
+
+-- A skill with a real cooldown (longer than the global cooldown), by any of: the game's
+-- base cooldown, the tooltip, or a cooldown we saw after you cast it
+local function HasCooldown(id)
+    return BaseCooldown(id) > 1500 or TooltipCooldown(id)
 end
 
 -- Spellbook spells whose names contain the typed text; names that start with it first
@@ -1178,7 +1233,7 @@ end
 ns.CooldownSpells = function()
     local out = {}
     for _, e in ipairs(Spellbook()) do
-        if BaseCooldown(e.id) > 1500 and not IsTracked(e.id, e.name) then out[#out + 1] = e end
+        if not IsTracked(e.id, e.name) and HasCooldown(e.id) then out[#out + 1] = e end
     end
     table.sort(out, function(a, b) return a.name < b.name end)
     return out
@@ -1196,8 +1251,6 @@ local SPEC_NAMES = { enhance = "Enhancement", elemental = "Elemental", resto = "
 SeedEnhancement = function()
     if db.seeded then return end
     db.seeded = true
-    -- a new profile starts lined up (once the totem bar and spells have loaded)
-    C_Timer.After(3, function() if ns.LineUp then ns.LineUp() end end)
     local _, class = UnitClass("player")
     if class ~= "SHAMAN" or #db.spells > 0 then return end
     local added = {}
@@ -1338,14 +1391,14 @@ RebuildCooldowns = function()
         cdIcons[i]:Hide()
         cdIcons[i].index = nil
     end
-    cds:SetHeight(size + (db.cdLabels and 26 or 4))
+    cds:SetHeight(size + (db.cdLabels and 22 or 0))   -- exactly the icons (plus their names)
 end
 
 -- Icon positions are the icon's center measured from the group's center, so resizing
 -- the group's box never shifts the icons.
 local function RowCenterY(size)
-    local height = size + (db.cdLabels and 26 or 4)   -- same height RebuildCooldowns gives the group
-    return height / 2 - 2 - size / 2                   -- icon top sits 2px below the group's top
+    local height = size + (db.cdLabels and 22 or 0)   -- same height RebuildCooldowns gives the group
+    return height / 2 - size / 2                       -- icon top at the group's top
 end
 
 local function LayoutCooldowns(visible)
@@ -1366,12 +1419,12 @@ local function LayoutCooldowns(visible)
             end
             b:Show()
         end
-        cds:SetWidth(math.max(200, total))
+        cds:SetWidth(math.max(size, total))
         return
     end
     local n = #visible
     local total = n * (size + gap) - gap
-    cds:SetWidth(math.max(200, total))
+    cds:SetWidth(math.max(size, total))   -- the box is exactly the row of icons
     local x, y = -total / 2 + size / 2, RowCenterY(size)
     for _, b in ipairs(visible) do
         b.cx, b.cy = x, y
@@ -1452,9 +1505,15 @@ local function SecretCooldown(b, now)
     b.glowAnim:Stop()
     b.glow:Hide()
     local at0 = readyAt[b.spellID]
-    Paint(b, not (at0 and now < at0))
-    b.timer:SetText("")
-    if b.cooldown.SetHideCountdownNumbers then b.cooldown:SetHideCountdownNumbers(false) end
+    local left = at0 and at0 - now
+    Paint(b, not (left and left > 0))
+    -- our own countdown (seconds, or minutes when longer) from the time the skill was
+    -- cast; the game's countdown numbers only when we don't know it (they show only if
+    -- the game's "cooldown numbers" option is on)
+    local own = left and left > 0
+    b.timer:SetTextColor(1, 1, 1)
+    b.timer:SetText(own and FormatTime(left) or "")
+    if b.cooldown.SetHideCountdownNumbers then b.cooldown:SetHideCountdownNumbers(own and true or false) end
     local s, d = GetCD(b.spellID)
     pcall(b.cooldown.SetCooldown, b.cooldown, s, d)
     b.secret = true
@@ -1466,6 +1525,11 @@ local function SecretCooldown(b, now)
     readyAt[b.spellID] = nil
     b.wasOnCD = nil
     if at then ReadyAlert(b) end   -- only when we know it was on cooldown and that just ended
+    -- Fire Nova without your Magma Totem: red, no "READY" text
+    if b.name == "Fire Nova" and ns.MyTotemActive and ns.MyTotemActive("Magma") == false then
+        if not db.cdInvert then b.icon:SetVertexColor(1, 0.25, 0.25) end
+        return false
+    end
     local okU, usable = pcall(IsUsable, b.spellID)
     if okU and usable and not IsSecret(usable) and b.entry.text then
         readyAlerts[#readyAlerts + 1] = b.name
@@ -1474,8 +1538,23 @@ local function SecretCooldown(b, now)
 end
 
 -- A tracked skill was cast: remember when it will be ready again
+-- After a cast: if the spell went on a real cooldown, remember how long (for spells the
+-- game reports no base cooldown for, and for the Cooldowns list)
+local function LearnCooldown(spellID)
+    C_Timer.After(0.3, function()
+        if not db or (InCombatLockdown() and ns.AurasRestricted and ns.AurasRestricted()) then return end
+        local ok, s, d = pcall(GetCD, spellID)
+        if not ok or IsSecret(s) or IsSecret(d) or type(d) ~= "number" then return end
+        if d > 1.6 and d < 3600 then
+            db.cdSeen = db.cdSeen or {}
+            db.cdSeen[spellID] = math.floor(d * 10 + 0.5) / 10
+        end
+    end)
+end
+
 local function SkillCast(spellID)
     if not spellID or IsSecret(spellID) then return end
+    LearnCooldown(spellID)
     local name = SpellInfo(spellID)
     for _, e in ipairs(db.spells) do
         if e.id == spellID or (name and SpellInfo(e.id) == name) then
@@ -1540,13 +1619,19 @@ local function UpdateOneCooldown(i, b, now, gcd, hostile)
             b.timer:SetText("")
             b.glow:SetVertexColor(1, 0.85, 0.2)
             local usable, noMana = IsUsable(b.spellID)
-            local inRange = hostile and SpellInRange(b.spellID)
-            -- ready: full color (blue = not enough mana, red = target out of range)
+            -- range only counts for spells cast on enemies (a heal is always "out of
+            -- range" of a hostile target)
+            local inRange = hostile and IsHarmful(b.spellID) and SpellInRange(b.spellID)
+            -- Fire Nova needs your Magma Totem down: red (and no glow or alert) without it
+            local needsTotem = b.name == "Fire Nova" and ns.MyTotemActive and ns.MyTotemActive("Magma") == false
+            if needsTotem then usable = false end
+            -- ready: full color (blue = not enough mana, red = can't be cast);
+            -- on cooldown: grey (Paint)
             if not Paint(b, true) then
-                if noMana then
-                    b.icon:SetVertexColor(0.35, 0.45, 1)
-                elseif inRange == false then
+                if needsTotem then
                     b.icon:SetVertexColor(1, 0.25, 0.25)
+                elseif noMana then
+                    b.icon:SetVertexColor(0.35, 0.45, 1)
                 end
             end
             if usable and b.entry.text then
@@ -1642,9 +1727,23 @@ local function LayoutPanel()
     end
 end
 
+-- Same icon unit everywhere (iconLink): every part's icon size and gap, divided by that
+-- part's own Size (Display), so they come out the same on screen
+local function SyncIconSizes()
+    if not db.iconLink then return end
+    local size, gap = db.iconSize or 32, db.iconGap or 1
+    for _, p in ipairs({ { "cds", "cdIconSize", "cdGap" }, { "totembar", "tbSize", "tbGap" } }) do
+        local l = db.look[p[1]]
+        local s = (l and l.scale) or 1
+        db[p[2]], db[p[3]] = size / s, gap / s
+    end
+end
+ns.SyncIconSizes = function() if db then SyncIconSizes() end end
+
 local function ApplyLayout()
     local unlocked = not db.locked
     local combat = InCombatLockdown()
+    SyncIconSizes()
     if not combat then swing:SetWidth(db.swingWidth or 220) end
     for frame, key in pairs(movables) do
       -- the totem bar holds clickable spell buttons: the game won't let it move in combat
@@ -1731,7 +1830,7 @@ local function LineUp()
     if not cx then cx, cy = UIParent:GetWidth() / 2, UIParent:GetHeight() / 2 - 176 end
     cx, cy = cx * s, cy * s
     local swH = swing:GetHeight() * sSw
-    local cdH = (db.cdIconSize + (db.cdLabels and 26 or 4)) * sCd
+    local cdH = (db.cdIconSize + (db.cdLabels and 22 or 0)) * sCd
     local tbF = _G.EnhanceChamyPackTotemBar
     local tbH = (tbF and tbF:GetHeight() or db.tbSize + 10) * sTb
     local mwH = (db.mwHeight or 16) * sMw
@@ -1830,7 +1929,7 @@ local profileHooks = {}
 -- modules that keep anything from the settings: called after a profile switch
 ns.OnProfileChanged = function(fn) profileHooks[#profileHooks + 1] = fn end
 
-local SHARED = { mwSpellIds = true, mwCdmID = true, ccCdmID = true, flCdmID = true, mwIdsV2 = true,
+local SHARED = { mwSpellIds = true, mwCdmID = true, ccCdmID = true, flCdmID = true, mwIdsV2 = true, cdSeen = true, consIcons = true,
                  mwPassiveIds = true, totemBuffSeen = true, procIds = true }
 local function IsShared(k) return SHARED[k] or (type(k) == "string" and k:find("^cdm_") ~= nil) end
 
@@ -2136,11 +2235,12 @@ end)
 local tFast = 0
 events:SetScript("OnUpdate", function(_, elapsed)
     if not loggedIn then return end
+    -- the swing bar moves every frame (at 20 updates a second it stuttered)
+    pcall(UpdateSwing)
     tFast = tFast + elapsed
     if tFast > 0.05 then
         tFast = 0
         pcall(UpdateStatus)
-        pcall(UpdateSwing)
         pcall(UpdateCooldowns)
         pcall(UpdateAlerts)
     end
@@ -2188,8 +2288,9 @@ local function CooldownCommand(rest)
         db.soon = tonumber(arg)
         Print("'ready soon' warning starts at " .. db.soon .. " seconds")
     elseif sub == "size" and tonumber(arg) then
-        db.cdIconSize = math.min(80, math.max(20, tonumber(arg)))
-        Print("cooldown icon size " .. db.cdIconSize)
+        local v = math.min(80, math.max(16, tonumber(arg)))
+        if db.iconLink then db.iconSize = v else db.cdIconSize = v end
+        Print((db.iconLink and "icon size (cooldowns and totem bar) " or "cooldown icon size ") .. v)
     elseif sub == "labels" then
         db.cdLabels = not db.cdLabels
         Print("spell names under icons " .. (db.cdLabels and "ON" or "OFF"))

@@ -15,9 +15,9 @@ local ADDON_NAME, ns = ...
 
 local D = ns.DEFAULTS
 -- Each look has its own spot (Move frames), kept when you switch looks
-D.mwPoint     = { "CENTER", "CENTER", 0, -295 }    -- Bar
-D.mwArtPoint  = { "CENTER", "CENTER", 0, -110 }    -- Lightning
-D.mwVPoint    = { "CENTER", "CENTER", 160, -220 }  -- Vertical bar
+D.mwPoint     = { "CENTER", "CENTER", -2.7, 64 }    -- Bar
+D.mwArtPoint  = { "CENTER", "CENTER", 15, 53 }    -- Lightning
+D.mwVPoint    = { "CENTER", "CENTER", 107.7, -3.9 }  -- Vertical bar
 D.mwBarColor  = { 0.45, 0.78, 1 }                  -- Bar and Vertical bar fill
 D.mwEnabled   = true
 D.mwAlertAt   = 5          -- alert / sound when you reach this many stacks (1-5)

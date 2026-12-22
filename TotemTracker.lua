@@ -14,13 +14,13 @@
 local ADDON_NAME, ns = ...
 
 local D = ns.DEFAULTS
-D.totemPoint  = { "CENTER", "CENTER", -337, 8 }
+D.totemPoint  = { "CENTER", "CENTER", -320, -149.7 }
 D.totemBar    = true
 D.totemWatch  = { ["Windfury"] = true, ["Grace of Air"] = true, ["Strength of Earth"] = true, ["Mana Spring"] = true }
 D.totemAll    = false     -- true = show every totem, not just the watch list
 D.totemOthers = true      -- show other Shamans' totems
 D.totemMineAll = true     -- always show ALL of your own totems (e.g. Searing), watch list or not
-D.totemFrom   = "group"   -- other Shamans' totems from: "group" (your party / your group of
+D.totemFrom = "raid"   -- other Shamans' totems from: "group" (your party / your group of
                           -- five in a raid) or "raid" (the whole raid). Solo: only your own.
 D.totemMine   = 30        -- icon size for your totems
 D.totemOther  = 16        -- icon size for other Shamans' totems (smaller than yours)
@@ -287,6 +287,23 @@ local function OnTotemCast(spellID)
     cast[element] = { key = key, start = GetTime(), duration = DURATION[key] or 120, icon = SpellIcon(spellID) }
 end
 
+-- Is your own totem (by key, e.g. "Magma") down right now? From the game's totem slot
+-- when it can be read, else from your last cast (in combat). nil = unknown totem.
+function ns.MyTotemActive(key)
+    local slot = ELEMENT[key]
+    if not slot then return nil end
+    local now = GetTime()
+    if GetTotemInfo then
+        local ok, have, name, start, duration = pcall(GetTotemInfo, slot)
+        if ok and not (ns.IsSecret(have) or ns.IsSecret(name) or ns.IsSecret(start) or ns.IsSecret(duration)) then
+            return (have and name and name ~= "" and TotemKey(name) == key
+                and (not duration or duration == 0 or now < start + duration)) and true or false
+        end
+    end
+    local t = cast[slot]
+    return (t and t.key == key and now < t.start + t.duration) and true or false
+end
+
 local events = CreateFrame("Frame")
 pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player")
 events:RegisterEvent("PLAYER_LOGIN")
@@ -302,7 +319,7 @@ local AFF_PARTY, AFF_RAID = 0x2, 0x4
 -- the old "Include the whole raid" checkbox became the "Other Shamans' totems from" choice
 local function UpgradeSaved()
     if ns.db.totemRaid ~= nil then
-        if ns.db.totemRaid then ns.db.totemFrom = "raid" end
+        ns.db.totemFrom = ns.db.totemRaid and "raid" or "group"
         ns.db.totemRaid = nil
     end
 end

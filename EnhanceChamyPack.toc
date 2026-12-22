@@ -17,4 +17,5 @@ Gear.lua
 ProcList.lua
 Windfury.lua
 Procs.lua
+Consumables.lua
 Options.lua

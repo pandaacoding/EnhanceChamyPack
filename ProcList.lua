@@ -32,9 +32,6 @@ local NAME_IDS = {
     ["Unleashed Rage"]        = { 30802, 30803, 30804, 30805, 30806, 30807, 30808, 30809, 30810, 30811 },
     ["Berserking"]            = { 20554, 23505, 24378, 1286304 },
     ["Fury of Forgewright"]   = { 15494, 1301046 },
-    -- Season of Discovery runes (Elemental / Restoration)
-    ["Power Surge"]           = { 415105, 468526 },
-    ["Tidal Waves"]           = { 432041, 432042 },
 }
 -- Talents whose buff has another name
 local TALENT_BUFF = {
@@ -47,13 +44,13 @@ local TALENT_BUFF = {
 local PROC_TALENTS = {
     ["Elemental Devastation"] = true, ["Flurry"] = true, ["Unleashed Rage"] = true,
     ["Elemental Focus"] = true, ["Shamanistic Focus"] = true, ["Eye of the Storm"] = true,
-    ["Natural Perfection"] = true, ["Power Surge"] = true, ["Tidal Waves"] = true,
+    ["Natural Perfection"] = true,
 }
--- Procs always listed for a spec (runes aren't always in the spellbook or talent list)
+-- Enhancement procs always listed (the game doesn't always report these talents).
+-- Every other proc is listed only when the game says you have it: a talent with
+-- points, a passive in your spellbook, or an effect on your gear.
 local SPEC_PROCS = {
-    enhance   = { "Flurry", "Elemental Devastation" },
-    elemental = { "Elemental Devastation", "Power Surge" },
-    resto     = { "Power Surge", "Tidal Waves" },
+    enhance = { "Flurry", "Elemental Devastation" },
 }
 
 -- A passive is a proc when its text says what triggers it; plain stat passives
@@ -198,7 +195,7 @@ local function ScanGearBuffs()
     for _, e in ipairs(gear) do
         -- on-use effects ("Use:" trinkets) are listed apart from procs
         if e.buff and type(e.buff) == "string" then
-            Add(e.buff, nil, e.kind == "use" and "use" or "gear", e.item, e.slot)
+            Add(e.buff, e.buffId, e.kind == "use" and "use" or "gear", e.item, e.slot)
         end
     end
 end
@@ -307,6 +304,15 @@ function ns.ProcDebug()
     local names = {}
     for _, e in ipairs(list) do names[#names + 1] = e.name .. " (" .. tostring(e.source) .. ")" end
     P("  listed: " .. (#names > 0 and table.concat(names, ", ") or "nothing"))
+    -- gear effects: which item, and the spell IDs watched for its buff
+    for _, e in ipairs(list) do
+        if e.source == "gear" or e.source == "use" then
+            local ids = {}
+            for _, i in ipairs(e.ids) do ids[#ids + 1] = tostring(i) end
+            P(string.format("  %s from %s (slot %s): IDs %s", e.name, tostring(e.note), tostring(e.slot),
+                #ids > 0 and table.concat(ids, ", ") or "none"))
+        end
+    end
 end
 
 -- Switched-on procs that have a spell ID (so they can be watched)
@@ -363,15 +369,22 @@ local function Poll()
     ns.procActive = now
 end
 
--- another profile: its own tracked procs
+-- Scan again soon, then show the new list if the settings window is open
+local function RescanSoon(delay)
+    C_Timer.After(delay, function()
+        if dirty and not InCombatLockdown() and Rescan() and ns.OptionsRefresh then ns.OptionsRefresh() end
+    end)
+end
+
+-- another profile or spec: its own procs
 ns.OnProfileChanged(function()
     dirty = true
-    C_Timer.After(0.5, function() if dirty and not InCombatLockdown() then Rescan() end end)
+    RescanSoon(0.5)
 end)
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "PLAYER_EQUIPMENT_CHANGED",
-                     "PLAYER_REGEN_ENABLED" }) do
+                     "ACTIVE_TALENT_GROUP_CHANGED", "RUNE_UPDATED", "PLAYER_REGEN_ENABLED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 ev:RegisterUnitEvent("UNIT_AURA", "player")
@@ -392,9 +405,9 @@ ev:SetScript("OnEvent", function(_, event)
     if event ~= "PLAYER_REGEN_ENABLED" then dirty = true end
     if not dirty then return end
     if event == "PLAYER_LOGIN" then
-        C_Timer.After(3, function() if dirty then Rescan() end end)   -- item data needs a moment
+        RescanSoon(3)   -- item data needs a moment
     elseif not InCombatLockdown() then
-        C_Timer.After(1, function() if dirty then Rescan() end end)
+        RescanSoon(1)
     end
 end)
 

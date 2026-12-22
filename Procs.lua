@@ -11,9 +11,9 @@
 local ADDON_NAME, ns = ...
 
 local D = ns.DEFAULTS
-D.procPoint  = { "CENTER", "CENTER", 0, -121 }
+D.procPoint  = { "CENTER", "CENTER", 0, -169.7 }
 D.procSize   = 56
-D.imbuePoint = { "CENTER", "CENTER", 0, 0 }
+D.imbuePoint = { "CENTER", "CENTER", 3.3, -127.9 }
 D.imbueSound = "none"
 D.look.procs = { vis = "always", scale = 0.65, alpha = 0.4 }
 D.look.imbue = { vis = "always", scale = 1, alpha = 1, font = "Friz Quadrata", size = 26, color = { 1.00, 0.48, 0.10 } }
@@ -94,7 +94,21 @@ local function NewProcIcon()
     return f
 end
 
-local procIcons = {}
+local procIcons = {}   -- [proc key] = its icon (each proc keeps its own, so it can glide)
+local startedAt = {}   -- [proc key] = when it came up (out of combat: row order)
+
+-- Icons glide to their spot (like the Ready icons) instead of jumping
+holder:SetScript("OnUpdate", function(_, elapsed)
+    local k = math.min(1, elapsed * 12)
+    for _, f in pairs(procIcons) do
+        if f:IsShown() and f.tx and f.x ~= f.tx then
+            f.x = f.x + (f.tx - f.x) * k
+            if math.abs(f.tx - f.x) < 0.5 then f.x = f.tx end
+            f:ClearAllPoints()
+            f:SetPoint("CENTER", holder, "CENTER", f.x, 0)
+        end
+    end
+end)
 
 -- Clip the icon to the whole icon (plus room for the glow), or to the filled part of
 -- the invisible bar when the game hides the count
@@ -266,8 +280,9 @@ end
 
 local function UpdateProcs()
     local db = ns.db
-    for _, f in ipairs(procIcons) do f:Hide() end
     if not ns.Allowed("procs") then
+        for _, f in pairs(procIcons) do f:Hide() end
+        wipe(startedAt)
         wipe(wasShown)
         pcall(holder.Hide, holder)
         return
@@ -315,23 +330,49 @@ local function UpdateProcs()
         end
     end
 
+    -- Out of combat: a centered row in the order the procs came up. The first sits in
+    -- the middle; each new one joins on the right and the row slides left to stay
+    -- centered. In combat every tracked proc keeps a fixed spot (the game draws them and
+    -- won't let them move during the fight).
+    local now = GetTime()
+    local up = {}
+    for i, s in ipairs(shown) do
+        local key = s.p.key
+        if not s.native and not s.empty then
+            up[key] = true
+            startedAt[key] = startedAt[key] or (preview and i * 0.001 or now)
+        end
+        s.order = i
+    end
+    for key in pairs(startedAt) do if not up[key] then startedAt[key] = nil end end
+    if not restricted then
+        table.sort(shown, function(a, b)
+            local ta, tb = startedAt[a.p.key] or 0, startedAt[b.p.key] or 0
+            if ta ~= tb then return ta < tb end
+            return a.order < b.order
+        end)
+    end
+
     local nowShown = {}
     local usedNative = {}
     local total = #shown * (size + gap) - gap
-    pcall(holder.SetSize, holder, math.max(120, total), size)
+    pcall(holder.SetSize, holder, math.max(size, total), size)
     local x = -total / 2 + size / 2
-    local n = 0
     for _, s in ipairs(shown) do
       if s.native then
         -- placed and switched on when combat started (locked now; see PlaceForCombat)
         usedNative[s.native] = true
       elseif not s.empty then
-        n = n + 1
-        local f = procIcons[n] or NewProcIcon()
-        procIcons[n] = f
+        local f = procIcons[s.p.key] or NewProcIcon()
+        procIcons[s.p.key] = f
         f:SetSize(size, size)
-        f:ClearAllPoints()
-        f:SetPoint("CENTER", holder, "CENTER", x, 0)
+        f.tx = x
+        if not f:IsShown() or not f.x then
+            -- a new icon starts in its spot; the others glide over
+            f.x = x
+            f:ClearAllPoints()
+            f:SetPoint("CENTER", holder, "CENTER", x, 0)
+        end
         f.glow:SetSize(size * 1.9, size * 1.9)
         f.icon:SetTexture(IconTexture(s.p))
         SetClip(f, size, s.byBar)
@@ -343,10 +384,12 @@ local function UpdateProcs()
         f:Show()
         if not f.pulse:IsPlaying() then f.pulse:Play() end
         nowShown[s.p.key] = true
-        if (not wasShown[s.p.key] or f.procKey ~= s.p.key) and ns.PopIn then ns.PopIn(f) end
-        f.procKey = s.p.key
+        if not wasShown[s.p.key] and ns.PopIn then ns.PopIn(f) end
       end
         x = x + size + gap
+    end
+    for key, f in pairs(procIcons) do
+        if not nowShown[key] then f:Hide() end
     end
     for _, w in pairs(natives) do
         if not usedNative[w] then ns.Native.Show(w, false) end

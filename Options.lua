@@ -393,6 +393,13 @@ end
 
 local function DB() return ns.db end
 
+-- Icon size / gap sliders: the shared icon unit when it's on (Cooldowns > Layout), else
+-- the part's own setting
+local function SizeGet(key) return function() local d = DB() return d.iconLink and d.iconSize or d[key] end end
+local function SizeSet(key) return function(v) local d = DB() if d.iconLink then d.iconSize = v else d[key] = v end end end
+local function GapGet(key) return function() local d = DB() return d.iconLink and d.iconGap or d[key] end end
+local function GapSet(key) return function(v) local d = DB() if d.iconLink then d.iconGap = v else d[key] = v end end end
+
 -- Every sound setting looks the same: Sound | Channel | Loudness, in that order.
 -- getT() returns the table holding it; key is the sound's key, and its channel and
 -- loudness are key.."Channel" / key.."Loud" unless chKey / loudKey are given.
@@ -602,7 +609,8 @@ do
     local skills = CreateFrame("Frame", nil, p)
     local layout = CreateFrame("Frame", nil, p)
     local one = CreateFrame("Frame", nil, p)
-    for _, f in ipairs({ skills, layout, one }) do
+    local cons = CreateFrame("Frame", nil, p)
+    for _, f in ipairs({ skills, layout, one, cons }) do
         f:SetPoint("TOPLEFT", 0, -40)
         f:SetPoint("BOTTOMRIGHT")
     end
@@ -612,7 +620,7 @@ do
         for i, e in ipairs(DB().spells) do if e.id == id then return e, i end end
     end
 
-    local FIXED = { { "all", "All skills" }, { "layout", "Layout" } }
+    local FIXED = { { "all", "All skills" }, { "layout", "Layout" }, { "cons", "Consumables" } }
     local fixedTabs, x0 = {}, 0
     for i, f in ipairs(FIXED) do
         local b = SubTab(p, f[2], function() Open(f[1]) end)
@@ -625,6 +633,7 @@ do
         for i, f in ipairs(FIXED) do fixedTabs[i]:SetSelected(cur == f[1] or (f[1] == "all" and type(cur) == "number")) end
         skills:SetShown(cur == "all")
         layout:SetShown(cur == "layout")
+        cons:SetShown(cur == "cons")
         one:SetShown(type(cur) == "number")
         one.id = type(cur) == "number" and cur or nil
     end)
@@ -934,8 +943,8 @@ do
     -----------------------------------------------------------------------
     -- Layout of the cooldown icons
     -----------------------------------------------------------------------
-    Slider(layout, 0, 0, "Icon size", 20, 80, 2, function() return DB().cdIconSize end, function(v) DB().cdIconSize = v end)
-    Slider(layout, 0, -46, "Gap between icons", 0, 40, 1, function() return DB().cdGap end, function(v) DB().cdGap = v end)
+    Slider(layout, 0, 0, "Icon size", 16, 80, 1, SizeGet("cdIconSize"), SizeSet("cdIconSize"))
+    Slider(layout, 0, -46, "Gap between icons", 0, 40, 1, GapGet("cdGap"), GapSet("cdGap"))
     -- the same setting as Display > Cooldown icons > Opacity
     Slider(layout, 0, -92, "Opacity", 0.1, 1, 0.05, function() return DB().look.cds.alpha or 1 end,
         function(v) DB().look.cds.alpha = v end, function(v) return string.format("%d%%", v * 100 + 0.5) end)
@@ -955,6 +964,90 @@ do
     resetIcons:SetPoint("TOPLEFT", 444, -18)
     Check(layout, 300, -54, "Snap icons to each other", function() return DB().cdSnap end, function(v) DB().cdSnap = v end)
     Note(layout, 300, -84, 230, "Free placement: click Move frames, then drag each icon. Shift+drag moves them all.")
+    Check(layout, 300, -128, "Same icon size as the totem bar", function() return DB().iconLink end, function(v)
+        local d = DB()
+        if v and not d.iconLink then
+            -- start from the cooldown icons as you see them now
+            local s = d.look.cds and d.look.cds.scale or 1
+            d.iconSize, d.iconGap = math.floor(d.cdIconSize * s + 0.5), math.floor((d.cdGap or 1) * s + 0.5)
+        end
+        d.iconLink = v
+    end)
+    Note(layout, 300, -154, 230, "Cooldown icons and the totem bar use one icon size and gap, so their rows line up (also with a different Size in Display). Either size slider changes both. Consumables have their own size.")
+
+    -----------------------------------------------------------------------
+    -- Consumables: potion / rune cooldowns, buffs to keep up, weapon oil
+    -- (their own row of icons; Move frames to place it, Display for size)
+    -----------------------------------------------------------------------
+    Check(cons, 0, 0, "Potion (all potions share one 2 min cooldown)", function() return DB().consPotion end, function(v) DB().consPotion = v end)
+    Check(cons, 0, -26, "Demonic Rune / Dark Rune (their own 2 min cooldown)", function() return DB().consRune end, function(v) DB().consRune = v end)
+    Check(cons, 0, -52, "Weapon oil (Wizard Oil, Mana Oil, Shadow Oil...)", function() return DB().consOil end, function(v) DB().consOil = v end)
+    Check(cons, 0, -78, "Hide buffs and oil while they're up (show only when missing)", function() return DB().consHideActive end, function(v) DB().consHideActive = v end)
+    Slider(cons, 0, -108, "Icon size", 16, 80, 1, function() return DB().consSize or 32 end, function(v) DB().consSize = v end)
+    Dropdown(cons, 304, -108, "Layout", { "row", "column", "free" }, function() return DB().consLayout or "row" end,
+        function(v) DB().consLayout = v end, 130, { row = "Row", column = "Column", free = "Free placement" })
+    local consReset = Button(cons, "Reset icons", 90, function()
+        wipe(DB().consPos)
+        Changed()
+    end)
+    consReset:SetPoint("TOPLEFT", 444, -126)
+    SoundRow(cons, 0, -158, DB, "consSound", "Potion / rune ready sound")
+
+    Label(cons, 0, -214, "Buffs to keep up (red when missing)", nil, T.accentSoft)
+    local BUFF_ROWS = 6
+    local buffRows = {}
+    for i = 1, BUFF_ROWS do
+        local r = CreateFrame("Frame", nil, cons)
+        r:SetSize(300, 22)
+        r:SetPoint("TOPLEFT", 4, -234 - (i - 1) * 24)
+        r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        r.name:SetPoint("LEFT", 0, 0)
+        r.name:SetWidth(200)
+        r.name:SetJustifyH("LEFT")
+        r.del = Button(r, "Remove", 70, function()
+            local list = ns.ConsBuffsEdit()
+            if r.index then table.remove(list, r.index) end
+            Changed()
+        end)
+        r.del:SetPoint("LEFT", 210, 0)
+        buffRows[i] = r
+    end
+    table.insert(refreshers, function()
+        local list = ns.ConsBuffs and ns.ConsBuffs() or {}
+        for i, r in ipairs(buffRows) do
+            r.index = list[i] and i or nil
+            r.name:SetText(list[i] or "")
+            r:SetShown(list[i] ~= nil)
+        end
+    end)
+    local addBox = CreateFrame("EditBox", nil, cons, "BackdropTemplate")
+    addBox:SetSize(206, 24)
+    addBox:SetPoint("TOPLEFT", 330, -232)
+    addBox:SetAutoFocus(false)
+    addBox:SetMaxLetters(48)
+    Skin(addBox, T.bgDeep, T.line)
+    addBox:SetFontObject("GameFontHighlight")
+    addBox:SetTextColor(unpack(T.text))
+    addBox:SetTextInsets(8, 8, 0, 0)
+    addBox:SetScript("OnEditFocusGained", function(self) self:SetBackdropBorderColor(unpack(T.accent)) end)
+    addBox:SetScript("OnEditFocusLost", function(self) self:SetBackdropBorderColor(unpack(T.line)) end)
+    local function AddBuff()
+        local name = (addBox:GetText() or ""):match("^%s*(.-)%s*$")
+        if name == "" then return end
+        local list = ns.ConsBuffsEdit()
+        for _, n in ipairs(list) do if n:lower() == name:lower() then addBox:SetText("") return end end
+        if #list >= BUFF_ROWS then ns.Print("up to " .. BUFF_ROWS .. " buffs.") return end
+        list[#list + 1] = name
+        addBox:SetText("")
+        addBox:ClearFocus()
+        Changed()
+    end
+    addBox:SetScript("OnEnterPressed", AddBuff)
+    addBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    local addBtn = Button(cons, "Add buff", 90, AddBuff)
+    addBtn:SetPoint("TOPLEFT", 330, -262)
+    Note(cons, 330, -294, 200, "Type the buff's name as it shows on you, e.g. Well Fed or Flask of Supreme Power.")
+    Note(cons, 0, -386, 530, "Potions and runes are found in your bags; a cooldown starts when you use one. Grey = on cooldown (with the time left) or missing (none in your bags, buff not on you). Free placement: click Move frames and drag each icon (Shift+drag moves them all). In combat the game hides buffs from addons, so their time is the one read before the fight.")
 end
 
 ---------------------------------------------------------------------------
@@ -1011,7 +1104,7 @@ do
     Check(tbar, 0, 0, "Totem bar on (click icons to drop totems)", function() return DB().tbEnabled end, function(v) DB().tbEnabled = v end)
     Dropdown(tbar, 304, 0, "Show", { "always", "combat", "ooc" }, function() return DB().tbVis end,
         function(v) DB().tbVis = v end, 200, VIS_LABELS)
-    Slider(tbar, 0, -50, "Totem icon size", 20, 56, 2, function() return DB().tbSize end, function(v) DB().tbSize = v end)
+    Slider(tbar, 0, -50, "Totem icon size", 16, 80, 1, SizeGet("tbSize"), SizeSet("tbSize"))
     Dropdown(tbar, 304, -50, "Layout", { "horizontal", "vertical" }, function() return DB().tbOrient end,
         function(v) if not InCombatLockdown() then DB().tbOrient = v end end, 200,
         { horizontal = "Horizontal (a row)", vertical = "Vertical (a column)" })
@@ -1272,8 +1365,9 @@ do
     -- what's tracked, in tab order
     local function Tracked()
         local out = {}
-        if DB().mwEnabled then out[#out + 1] = { key = "mw", label = "Maelstrom" } end
-        if DB().wfEnabled then out[#out + 1] = { key = "wf", label = "Windfury" } end
+        -- Maelstrom and Windfury are Enhancement only (Settings > Profiles > Spec)
+        if DB().mwEnabled and ns.SpecUses("mw") then out[#out + 1] = { key = "mw", label = "Maelstrom" } end
+        if DB().wfEnabled and ns.SpecUses("wf") then out[#out + 1] = { key = "wf", label = "Windfury" } end
         for _, e in ipairs(ns.ProcCandidates and ns.ProcCandidates() or {}) do
             if ns.ProcSettings(e.name).on then out[#out + 1] = { key = e.name, label = e.name } end
         end
@@ -1470,13 +1564,16 @@ do
             rows[i] = r
         end
         table.insert(refreshers, function()
-            -- Maelstrom and Windfury first, then everything found on talents / gear
-            local list = {
-                { key = "mw", name = "Maelstrom Weapon", icon = MW_ICON, what = "stacks, bar, alert",
-                  get = function() return DB().mwEnabled end, set = function(v) DB().mwEnabled = v end },
-                { key = "wf", name = "Windfury", icon = WF_ICON, what = "weapon / totem procs",
-                  get = function() return DB().wfEnabled end, set = function(v) DB().wfEnabled = v end },
-            }
+            -- Maelstrom and Windfury first (Enhancement), then everything found on talents / gear
+            local list = {}
+            if ns.SpecUses("mw") then
+                list[#list + 1] = { key = "mw", name = "Maelstrom Weapon", icon = MW_ICON, what = "stacks, bar, alert",
+                  get = function() return DB().mwEnabled end, set = function(v) DB().mwEnabled = v end }
+            end
+            if ns.SpecUses("wf") then
+                list[#list + 1] = { key = "wf", name = "Windfury", icon = WF_ICON, what = "weapon / totem procs",
+                  get = function() return DB().wfEnabled end, set = function(v) DB().wfEnabled = v end }
+            end
             for _, c in ipairs(ns.ProcCandidates()) do
                 local name = c.name
                 list[#list + 1] = { key = name, name = name, icon = c.icon, source = c.source,
@@ -1566,6 +1663,7 @@ do
         { "totems", "Track Totems" },
         { "procs",  "Proc icons" },
         { "imbue",  "Imbue warning" },
+        { "cons",   "Consumables" },
     }
     local selected = "status"
     local function L() return DB().look[selected] end

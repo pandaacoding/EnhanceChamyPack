@@ -11,7 +11,7 @@
 local ADDON_NAME, ns = ...
 
 local D = ns.DEFAULTS
-D.mwArcLPoint = { "CENTER", "CENTER", -130, -20 }
+D.mwArcLPoint = { "CENTER", "CENTER", -122.2, -20 }
 D.mwArcRPoint = { "CENTER", "CENTER", 130, -20 }
 D.mwArcSide   = "left"        -- one arc: "left" = "(" or "right" = ")"
 D.mwArcHeight = 160
